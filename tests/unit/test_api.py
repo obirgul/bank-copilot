@@ -1,15 +1,21 @@
+import pytest
 from fastapi.testclient import TestClient
 
-from bank_copilot.api import app
-
-client = TestClient(app)
+from bank_copilot.api import create_app
 
 
-def test_health():
+@pytest.fixture
+def client(assistant):
+    # `with` runs the app lifespan; the offline assistant is injected.
+    with TestClient(create_app(assistant)) as c:
+        yield c
+
+
+def test_health(client):
     assert client.get("/health").json()["status"] == "ok"
 
 
-def test_chat_endpoint():
+def test_chat_endpoint(client):
     resp = client.post("/chat", json={"customer_id": "cust_002", "message": "show my cards"})
     assert resp.status_code == 200
     body = resp.json()
@@ -17,5 +23,5 @@ def test_chat_endpoint():
     assert "1177" in body["reply"]
 
 
-def test_chat_validates_input():
+def test_chat_validates_input(client):
     assert client.post("/chat", json={"customer_id": "cust_001", "message": ""}).status_code == 422

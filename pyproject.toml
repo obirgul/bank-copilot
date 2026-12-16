@@ -1,6 +1,6 @@
 [project]
 name = "bank-copilot"
-version = "0.1.0"
+version = "0.2.0"
 description = "An AI assistant for retail-bank customers, built from two cooperating agents over a mock banking backend."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -10,6 +10,9 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14",
+    "psycopg[binary]>=3.2",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +35,7 @@ packages = ["src/bank_copilot"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["integration: needs PostgreSQL (TEST_DATABASE_URL)"]
 
 [tool.ruff]
 line-length = 100
@@ -39,3 +43,7 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Seed migrations hold tabular sample data: one row per line reads better than wrapping.
+"migrations/versions/*seed*.py" = ["E501"]

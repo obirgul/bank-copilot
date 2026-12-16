@@ -1,6 +1,6 @@
 import pytest
 
-from bank_copilot.agents.concierge import ConciergeAgent
+from bank_copilot.agents.concierge import rules
 from bank_copilot.schemas import ChatRequest, Intent
 
 
@@ -19,7 +19,7 @@ from bank_copilot.schemas import ChatRequest, Intent
     ],
 )
 def test_intent_classification(message, intent):
-    assert ConciergeAgent.classify(message) == intent
+    assert rules.classify(message) == intent
 
 
 def test_account_question_is_handed_to_account_agent(assistant):
@@ -55,3 +55,22 @@ def test_freeze_flow_asks_then_confirms(assistant):
 def test_freeze_asks_which_card_when_ambiguous(assistant):
     resp = assistant.handle(ChatRequest(customer_id="cust_001", message="freeze my card"))
     assert "Which card" in resp.reply
+
+
+def test_faq_answer_comes_from_knowledge(assistant):
+    resp = assistant.handle(
+        ChatRequest(customer_id="cust_001", message="How long does a SWIFT transfer take?")
+    )
+    assert resp.intent is Intent.GENERAL_FAQ
+    assert "1-3 business days" in resp.reply
+
+
+def test_tool_calls_are_audited_without_results(assistant, data):
+    assistant.handle(ChatRequest(customer_id="cust_001", message="What is my balance?"))
+    [entry] = data.audit.entries
+    assert (entry.agent, entry.customer_id, entry.tool, entry.outcome) == (
+        "account",
+        "cust_001",
+        "get_accounts",
+        "ok",
+    )

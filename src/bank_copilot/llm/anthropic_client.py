@@ -1,0 +1,54 @@
+"""Claude through the official `anthropic` SDK (optional extra: pip install -e ".[llm]")."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from bank_copilot.llm.base import LLMError, T
+
+
+class AnthropicLLM:
+    """Structured outputs: the answer is JSON constrained to a Pydantic schema."""
+
+    # Server-side refusal fallback: if the model declines, the API re-runs the request on
+    # a fallback model inside the same call.
+    FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+    def __init__(self, model: str, client: Any | None = None):
+        if client is None:
+            try:
+                import anthropic
+            except ImportError as exc:  # pragma: no cover - depends on the install
+                raise LLMError(
+                    "LLM_PROVIDER=anthropic needs the 'anthropic' package: "
+                    'pip install -e ".[llm]"'
+                ) from exc
+            # Credentials: ANTHROPIC_API_KEY, or an `ant auth login` profile.
+            client = anthropic.Anthropic()
+        self.client = client
+        self.model = model
+
+    def structured(self, *, system: str, user: str, schema: type[T]) -> T:
+        try:
+            response = self.client.beta.messages.parse(
+                model=self.model,
+                max_tokens=2048,
+                system=system,
+                messages=[{"role": "user", "content": user}],
+                output_format=schema,
+                # Classification-style calls: low effort keeps latency and cost down.
+                output_config={"effort": "low"},
+                betas=[self.FALLBACK_BETA],
+                fallbacks="default",
+            )
+        except Exception as exc:  # network, auth, rate limit, validation...
+            raise LLMError(f"LLM call failed: {type(exc).__name__}: {exc}") from exc
+
+        if response.stop_reason == "refusal":
+            raise LLMError("LLM declined the request")
+        parsed = response.parsed_output
+        if parsed is None:
+            raise LLMError(
+                f"LLM returned no structured output (stop_reason={response.stop_reason})"
+            )
+        return parsed

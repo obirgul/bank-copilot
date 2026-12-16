@@ -2,16 +2,24 @@ import pytest
 
 from bank_copilot.config import DEFAULT_DATA_PATH, Settings
 from bank_copilot.orchestrator import build_assistant
-from bank_copilot.tools.bank_tools import BankRepository
+from bank_copilot.repositories.memory import MemoryBankRepository, MemoryDataAccess
+
+# Explicit offline settings: a local LLM_PROVIDER / DATABASE_URL must never leak into tests.
+OFFLINE = Settings(llm_provider="none", database_url="")
 
 
 @pytest.fixture
-def repo() -> BankRepository:
+def data() -> MemoryDataAccess:
     # Fresh copy per test: action tools mutate the in-memory data.
-    return BankRepository.from_file(DEFAULT_DATA_PATH)
+    return MemoryDataAccess.from_file(DEFAULT_DATA_PATH)
 
 
 @pytest.fixture
-def assistant(repo):
-    # Explicit offline settings: a local LLM_PROVIDER must never make tests call an API.
-    return build_assistant(settings=Settings(llm_provider="none"), repo=repo)
+def repo(data) -> MemoryBankRepository:
+    with data.account_scope("unused") as scope:
+        return scope.bank
+
+
+@pytest.fixture
+def assistant(data):
+    return build_assistant(settings=OFFLINE, data=data)

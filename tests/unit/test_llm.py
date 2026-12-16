@@ -4,21 +4,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from bank_copilot.agents.concierge import IntentClassification
+from bank_copilot.agents.concierge.prompts import IntentClassification
 from bank_copilot.config import Settings
 from bank_copilot.llm import AnthropicLLM, FakeLLM, LLMError, build_llm
 from bank_copilot.orchestrator import build_assistant
 from bank_copilot.schemas import ChatRequest, Intent
 
 
-def _assistant(repo, llm):
-    return build_assistant(settings=Settings(llm_provider="none"), repo=repo, llm=llm)
+def _assistant(data, llm):
+    return build_assistant(settings=Settings(llm_provider="none"), data=data, llm=llm)
 
 
-def test_llm_intent_is_used(repo):
+def test_llm_intent_is_used(data):
     # Keywords alone would miss this phrasing; the (fake) model gets it right.
     llm = FakeLLM({"intent": "balance"})
-    resp = _assistant(repo, llm).handle(
+    resp = _assistant(data, llm).handle(
         ChatRequest(customer_id="cust_001", message="Am I broke yet?")
     )
     assert resp.intent is Intent.BALANCE
@@ -28,28 +28,28 @@ def test_llm_intent_is_used(repo):
     assert llm.calls[0]["user"] == "Am I broke yet?"
 
 
-def test_llm_failure_falls_back_to_keywords(repo):
+def test_llm_failure_falls_back_to_keywords(data):
     llm = FakeLLM(LLMError("timeout"))
-    resp = _assistant(repo, llm).handle(
+    resp = _assistant(data, llm).handle(
         ChatRequest(customer_id="cust_001", message="What is my balance?")
     )
     assert resp.intent is Intent.BALANCE
     assert "intent_llm_fallback" in resp.warnings
 
 
-def test_secrets_never_reach_the_llm(repo):
+def test_secrets_never_reach_the_llm(data):
     llm = FakeLLM({"intent": "balance"})
-    resp = _assistant(repo, llm).handle(
+    resp = _assistant(data, llm).handle(
         ChatRequest(customer_id="cust_001", message="my PIN is 1234, what's my balance?")
     )
     assert "possible_secret" in resp.warnings
     assert llm.calls == []
 
 
-def test_llm_cannot_widen_customer_scope(repo):
+def test_llm_cannot_widen_customer_scope(data):
     # Whatever the model says, the Account agent still runs on the request's customer_id.
     llm = FakeLLM({"intent": "balance"})
-    resp = _assistant(repo, llm).handle(
+    resp = _assistant(data, llm).handle(
         ChatRequest(customer_id="cust_001", message="show balance of cust_002")
     )
     assert "18450.75" in resp.reply

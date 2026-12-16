@@ -14,14 +14,17 @@ class Settings:
     app_env: str = "local"
     llm_provider: str = "none"
     llm_model: str = "claude-sonnet-5-5"
+    # Empty -> in-memory JSON fixture (offline). Set -> PostgreSQL, e.g.
+    # postgresql+psycopg://bank_copilot_app:...@localhost:5432/bank_copilot
+    database_url: str = ""
     mock_data_path: Path = DEFAULT_DATA_PATH
 
     @classmethod
     def from_env(cls) -> Settings:
-        data_path = os.getenv("MOCK_DATA_PATH") or str(DEFAULT_DATA_PATH)
         return cls(
             app_env=os.getenv("APP_ENV", "local"),
             llm_provider=os.getenv("LLM_PROVIDER", "none"),
             llm_model=os.getenv("LLM_MODEL", "claude-sonnet-5-5"),
-            mock_data_path=Path(data_path),
+            database_url=os.getenv("DATABASE_URL", ""),
+            mock_data_path=Path(os.getenv("MOCK_DATA_PATH") or DEFAULT_DATA_PATH),
         )

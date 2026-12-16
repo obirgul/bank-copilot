@@ -1,8 +1,12 @@
 {
   "_note": "Fully fictional data for local development. No real customers, accounts or card numbers.",
   "customers": [
-    {"id": "cust_001", "name": "Ada Yilmaz", "segment": "retail", "preferred_language": "en"},
-    {"id": "cust_002", "name": "Deniz Kaya", "segment": "retail", "preferred_language": "tr"}
+    {"id": "cust_001", "segment": "retail", "preferred_language": "en"},
+    {"id": "cust_002", "segment": "retail", "preferred_language": "tr"}
+  ],
+  "customer_pii": [
+    {"customer_id": "cust_001", "full_name": "Ada Yilmaz"},
+    {"customer_id": "cust_002", "full_name": "Deniz Kaya"}
   ],
   "accounts": [
     {"id": "acc_101", "customer_id": "cust_001", "type": "checking", "currency": "TRY", "balance": "18450.75", "iban_masked": "TR** **** **** **** **** 1011"},
@@ -25,5 +29,13 @@
     {"id": "trx_0008", "account_id": "acc_102", "date": "2026-12-01", "amount": "5000.00", "currency": "TRY", "category": "transfer", "description": "Transfer from Checking"},
     {"id": "trx_0009", "account_id": "acc_201", "date": "2026-12-04", "amount": "-45.90", "currency": "EUR", "category": "dining", "description": "Corner Cafe"},
     {"id": "trx_0010", "account_id": "acc_201", "date": "2026-12-09", "amount": "-310.00", "currency": "EUR", "category": "shopping", "description": "Online Electronics Store"}
+  ],
+  "faq_entries": [
+    {"topic": "iban", "language": "en", "keywords": ["iban"], "answer": "Your IBAN is shown (masked) under each account. Ask me for your balance to see them."},
+    {"topic": "fees", "language": "en", "keywords": ["fee", "fees"], "answer": "Transfers between your own accounts are free. Other fees depend on your package."},
+    {"topic": "eft", "language": "en", "keywords": ["eft", "fast"], "answer": "Domestic transfers (EFT/FAST) are processed instantly up to the FAST limit."},
+    {"topic": "swift", "language": "en", "keywords": ["swift"], "answer": "International SWIFT transfers usually arrive in 1-3 business days."},
+    {"topic": "hours", "language": "en", "keywords": ["hours"], "answer": "Digital banking is available 24/7. Branch hours vary by location."},
+    {"topic": "branch", "language": "en", "keywords": ["branch"], "answer": "You can find the nearest branch in the mobile app under 'Branches & ATMs'."}
   ]
 }

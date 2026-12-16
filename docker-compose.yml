@@ -1,0 +1,53 @@
+# Local development stack: PostgreSQL, a one-shot migration job and the API.
+#   docker compose up --build        -> API on http://localhost:8000/docs
+# Passwords below are local-dev defaults; override them in .env (never commit .env).
+
+x-db-env: &db-env
+  POSTGRES_DB: ${POSTGRES_DB:-bank_copilot}
+  POSTGRES_USER: ${POSTGRES_USER:-bank_copilot}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bank_copilot_dev}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      <<: *db-env
+      APP_DB_USER: ${APP_DB_USER:-bank_copilot_app}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-bank_copilot_app_dev}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Runs as the schema owner, then exits.
+  migrate:
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      MIGRATIONS_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-bank_copilot}:${POSTGRES_PASSWORD:-bank_copilot_dev}@db:5432/${POSTGRES_DB:-bank_copilot}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Runs as the restricted app login (member of bc_app only).
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://${APP_DB_USER:-bank_copilot_app}:${APP_DB_PASSWORD:-bank_copilot_app_dev}@db:5432/${POSTGRES_DB:-bank_copilot}
+      LLM_PROVIDER: ${LLM_PROVIDER:-none}
+      LLM_MODEL: ${LLM_MODEL:-claude-sonnet-5-5}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

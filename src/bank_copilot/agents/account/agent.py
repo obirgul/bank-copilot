@@ -4,27 +4,38 @@ Works only on the customer's own data through the tool layer. It receives a stru
 AccountTask from the Concierge (never raw, unscoped input), picks and runs the tools, and
 returns a factual AccountResult. It does no small talk and no policy answers.
 
+Data access: each task runs in one `account_scope(customer_id)` unit of work, which in
+PostgreSQL is a transaction under the `bc_account_agent` role with row-level security
+pinned to that customer. Every tool call is written to the append-only audit log.
+
 v0.1: tool selection is a deterministic intent -> tool mapping.
-Next: replace `_plan` with an LLM tool-use loop over TOOL_SPECS (same tools, same scoping).
+Next: an LLM tool-use loop over TOOL_SPECS (same tools, same scoping).
 """
 
 from __future__ import annotations
 
 import re
 
+from bank_copilot.repositories import AuditLog, BankRepository, DataAccess, ToolCallRecord
 from bank_copilot.schemas import AccountResult, AccountTask, Intent, ToolCall
-from bank_copilot.tools.bank_tools import BankRepository, BankTools, ToolError
+from bank_copilot.tools import BankTools, ToolError
 
 NAME = "account"
 
 
 class AccountAgent:
-    def __init__(self, repo: BankRepository):
-        self.repo = repo
+    def __init__(self, data: DataAccess):
+        self.data = data
 
     def run(self, task: AccountTask) -> AccountResult:
+        with self.data.account_scope(task.customer_id) as scope:
+            result = self._run_scoped(task, scope.bank)
+            self._audit(scope.audit, task, result)
+            return result
+
+    def _run_scoped(self, task: AccountTask, repo: BankRepository) -> AccountResult:
         try:
-            tools = BankTools(self.repo, task.customer_id)
+            tools = BankTools(repo, task.customer_id)
         except ToolError as exc:
             return AccountResult(ok=False, summary=str(exc))
 
@@ -43,6 +54,24 @@ class AccountAgent:
             return handler(tools, task)
         except ToolError as exc:
             return AccountResult(ok=False, summary=str(exc))
+
+    @staticmethod
+    def _audit(audit: AuditLog, task: AccountTask, result: AccountResult) -> None:
+        if not result.tool_calls:
+            return
+        outcome = (
+            "needs_confirmation" if result.needs_confirmation else "ok" if result.ok else "error"
+        )
+        for call in result.tool_calls:
+            audit.record(
+                ToolCallRecord(
+                    agent=NAME,
+                    customer_id=task.customer_id,
+                    tool=call.name,
+                    arguments=call.arguments,
+                    outcome=outcome,
+                )
+            )
 
     # --- handlers -----------------------------------------------------------------------
 

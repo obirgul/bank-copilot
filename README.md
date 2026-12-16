@@ -5,10 +5,10 @@ mock core-banking backend. Customers ask in plain language ("What's my balance?"
 "How much did I spend on dining?", "I lost my card, freeze it") and get grounded,
 account-specific answers, while sensitive actions stay behind explicit confirmation.
 
-> Status: **v0.1 scaffold + LLM intent classification.** By default the agents run fully
-> offline with a deterministic, rule-based router. Set `LLM_PROVIDER=anthropic` to let
-> Claude classify intents with structured output; the keyword router stays as the
-> fallback. All data is fictional.
+> Status: **v0.2.** Two agents over PostgreSQL with per-agent database roles and
+> row-level security. Intents are classified by Claude (structured output) when
+> `LLM_PROVIDER=anthropic`, otherwise by a deterministic keyword router. Without
+> `DATABASE_URL` everything runs offline on an in-memory fixture. All data is fictional.
 
 ## Architecture
 
@@ -50,48 +50,99 @@ read and change data. The Account agent only ever receives a structured task wit
 injection in the chat cannot widen its reach. Each side can later get its own model, prompt
 and evaluation set.
 
-### Safety boundaries (already enforced in v0.1)
+### Safety boundaries
 
-- Every tool is bound to one `customer_id`; other customers' accounts and cards are invisible.
+- Every tool is bound to one `customer_id`; other customers' accounts and cards are
+  invisible (in code, and again in PostgreSQL through row-level security).
 - State-changing tools (`freeze_card`) return `requires_confirmation` until the client
   re-sends the request with `confirm: true`.
 - Messages that look like they contain a card number, PIN, password, CVV or OTP are
   rejected before any processing.
 - Responses include `tool_calls`, so every answer is traceable to the data it came from.
 
+## Data and access control (PostgreSQL)
+
+Each data domain is its own PostgreSQL schema, and each agent is its own database role.
+The rules are enforced by the database, so a bug or a prompt injection in the Python code
+still cannot reach data the agent is not allowed to see.
+
+| Schema | Tables | `bc_concierge` | `bc_account_agent` |
+|---|---|---|---|
+| `customer` | `customers` | – | SELECT, own row only |
+| | `customer_pii` (restricted) | – | – |
+| `banking` | `accounts`, `cards`, `transactions` | – | SELECT own rows, UPDATE `cards.status` |
+| | `account_identifiers` (restricted) | – | – |
+| `knowledge` | `faq_entries` | SELECT | – |
+| `audit` | `tool_calls` | INSERT | INSERT |
+
+- **Row-level security:** every banking row is pinned to
+  `current_setting('app.customer_id')`. If it is not set, no row matches (fail closed).
+- **Agent sessions:** the only way the code gets a session is
+  `AgentSessions.open(role, customer_id)`: one transaction that starts with
+  `SET LOCAL ROLE <agent>` and sets `app.customer_id`.
+- **App login role:** the API logs in as a member of `bc_app`, which has no privileges of
+  its own and does not inherit the agent roles. Forgetting `SET ROLE` means "permission
+  denied", not "everything".
+- **Personal data:** names, national ids, contact details and full IBANs live in
+  restricted tables that no agent role can read. Card numbers are never stored, only the
+  last 4 digits.
+- **Audit:** every tool call is appended to `audit.tool_calls` (call metadata only, never
+  the data returned). Agents can insert, not read or change.
+- **Migrations:** Alembic, run as the schema owner. `0001` schema, `0002` roles, grants
+  and RLS, `0003` fictional sample data.
+
 ## Project layout
 
 ```
 src/bank_copilot/
-  api.py              FastAPI app: GET /health, POST /chat
-  orchestrator.py     wires the agents and the repository
-  schemas.py          contracts: ChatRequest/Response, AccountTask/Result, Intent
-  config.py           settings from environment variables
+  api/                  FastAPI app factory, dependencies, routes (/health, /chat)
   agents/
-    concierge.py      Agent 1
-    account.py        Agent 2
-  tools/
-    bank_tools.py     customer-scoped tools + provider-agnostic TOOL_SPECS
-  data/mock_bank.json fictional customers, accounts, cards, transactions
-tests/                tools, agents and API tests (offline)
+    concierge/          Agent 1: agent.py, prompts.py (LLM), rules.py (safety, keyword router)
+    account/            Agent 2: agent.py
+  tools/                customer-scoped tools + provider-agnostic TOOL_SPECS
+  llm/                  LLMClient protocol, Anthropic client, FakeLLM
+  repositories/         data-access contracts (base.py) + memory.py (JSON) + sql.py (Postgres)
+  db/                   SQLAlchemy models per schema, agent roles, agent-scoped sessions
+  schemas.py            API/agent contracts: ChatRequest/Response, AccountTask/Result, Intent
+  orchestrator.py       composition root: data access + LLM + agents
+  config.py             settings from environment variables
+  data/mock_bank.json   fixture for the offline in-memory backend
+migrations/             Alembic: schema, roles + RLS, seed data
+docker/postgres/        init script: the app's restricted login role
+tests/unit/             offline tests (in-memory backend, fake LLM)
+tests/integration/      PostgreSQL tests: grants, RLS, end-to-end over the database
 ```
+
+Dependencies point one way: `api -> orchestrator -> agents -> tools -> repositories`.
+Agents and tools never import SQLAlchemy; only `repositories/sql.py` and `db/` do.
 
 ## Getting started
 
-Requires Python 3.11+.
+Requires Python 3.11+ and, for the database, Docker.
 
 ```bash
-make install          # creates .venv and installs the project with dev extras
-make test             # runs the test suite, no API keys needed
-make run              # http://localhost:8000, interactive docs at /docs
+make install          # .venv with dev + llm extras
+make test             # unit tests: offline, no database, no API keys
+make run              # http://localhost:8000/docs, in-memory data (no DATABASE_URL)
 ```
 
 If `python3.13` is not on your PATH, pass your interpreter: `make install PY=python3.12`.
 
+With PostgreSQL:
+
+```bash
+make up               # whole stack in Docker: db + migrations + API on :8000
+# or, for local development:
+make db-up            # PostgreSQL in Docker + alembic upgrade head
+make test-db          # unit + integration tests (uses a separate *_test database)
+```
+
+To run the local API against the database, set `DATABASE_URL` to the app login (see
+`.env.example`), then `make run`.
+
 Optional, LLM intent classification with Claude:
 
 ```bash
-.venv/bin/pip install -e ".[llm]"
 export LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=...   # model: LLM_MODEL, default claude-sonnet-5-5
 make run
 ```
@@ -107,7 +158,7 @@ curl -s localhost:8000/chat -H 'content-type: application/json' \
   -d '{"customer_id": "cust_001", "message": "How much did I spend by category?"}'
 ```
 
-Mock customers: `cust_001` (two TRY accounts, debit + credit card) and `cust_002`
+Sample customers: `cust_001` (two TRY accounts, debit + credit card) and `cust_002`
 (one EUR account, debit card).
 
 ## Roadmap
@@ -119,11 +170,11 @@ Mock customers: `cust_001` (two TRY accounts, debit + credit card) and `cust_002
 3. **Authentication** – replace `customer_id` in the body with a session/JWT.
 4. **Evaluation** – a fixed set of conversations with expected intents, tool calls and
    refusals; run in CI to compare models and prompts.
-5. **Persistence** – PostgreSQL behind `BankRepository` (SQLAlchemy + Alembic),
-   audit log of every tool call.
+5. **Persistence** – PostgreSQL with SQLAlchemy + Alembic, per-agent roles, row-level
+   security, audit log of every tool call (done).
 6. **More tools** – transfers between own accounts, scheduled payments, dispute a transaction.
 7. **MCP server** – expose the read tools to AI assistants via MCP (FastMCP).
-8. **Simple chat UI** and Docker / docker-compose for one-command demo.
+8. **Simple chat UI** (Docker / docker-compose: done).
 
 ## License
 
