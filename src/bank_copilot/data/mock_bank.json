@@ -1,0 +1,29 @@
+{
+  "_note": "Fully fictional data for local development. No real customers, accounts or card numbers.",
+  "customers": [
+    {"id": "cust_001", "name": "Ada Yilmaz", "segment": "retail", "preferred_language": "en"},
+    {"id": "cust_002", "name": "Deniz Kaya", "segment": "retail", "preferred_language": "tr"}
+  ],
+  "accounts": [
+    {"id": "acc_101", "customer_id": "cust_001", "type": "checking", "currency": "TRY", "balance": "18450.75", "iban_masked": "TR** **** **** **** **** 1011"},
+    {"id": "acc_102", "customer_id": "cust_001", "type": "savings", "currency": "TRY", "balance": "72000.00", "iban_masked": "TR** **** **** **** **** 1022"},
+    {"id": "acc_201", "customer_id": "cust_002", "type": "checking", "currency": "EUR", "balance": "2310.40", "iban_masked": "TR** **** **** **** **** 2011"}
+  ],
+  "cards": [
+    {"id": "card_501", "customer_id": "cust_001", "account_id": "acc_101", "kind": "debit", "last4": "4821", "status": "active"},
+    {"id": "card_502", "customer_id": "cust_001", "account_id": "acc_101", "kind": "credit", "last4": "9034", "status": "active"},
+    {"id": "card_601", "customer_id": "cust_002", "account_id": "acc_201", "kind": "debit", "last4": "1177", "status": "active"}
+  ],
+  "transactions": [
+    {"id": "trx_0001", "account_id": "acc_101", "date": "2026-12-01", "amount": "-850.00", "currency": "TRY", "category": "groceries", "description": "Neighbourhood Market"},
+    {"id": "trx_0002", "account_id": "acc_101", "date": "2026-12-02", "amount": "-120.50", "currency": "TRY", "category": "transport", "description": "City Transit Card Top-up"},
+    {"id": "trx_0003", "account_id": "acc_101", "date": "2026-12-03", "amount": "32000.00", "currency": "TRY", "category": "salary", "description": "Monthly Salary"},
+    {"id": "trx_0004", "account_id": "acc_101", "date": "2026-12-05", "amount": "-1450.00", "currency": "TRY", "category": "dining", "description": "Seaside Restaurant"},
+    {"id": "trx_0005", "account_id": "acc_101", "date": "2026-12-08", "amount": "-9500.00", "currency": "TRY", "category": "rent", "description": "Rent Payment"},
+    {"id": "trx_0006", "account_id": "acc_101", "date": "2026-12-10", "amount": "-640.25", "currency": "TRY", "category": "groceries", "description": "Weekly Groceries"},
+    {"id": "trx_0007", "account_id": "acc_101", "date": "2026-12-12", "amount": "-299.99", "currency": "TRY", "category": "subscriptions", "description": "Streaming Service"},
+    {"id": "trx_0008", "account_id": "acc_102", "date": "2026-12-01", "amount": "5000.00", "currency": "TRY", "category": "transfer", "description": "Transfer from Checking"},
+    {"id": "trx_0009", "account_id": "acc_201", "date": "2026-12-04", "amount": "-45.90", "currency": "EUR", "category": "dining", "description": "Corner Cafe"},
+    {"id": "trx_0010", "account_id": "acc_201", "date": "2026-12-09", "amount": "-310.00", "currency": "EUR", "category": "shopping", "description": "Online Electronics Store"}
+  ]
+}

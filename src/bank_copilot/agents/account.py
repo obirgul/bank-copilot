@@ -1,0 +1,130 @@
+"""Agent 2 - Account agent.
+
+Works only on the customer's own data through the tool layer. It receives a structured
+AccountTask from the Concierge (never raw, unscoped input), picks and runs the tools, and
+returns a factual AccountResult. It does no small talk and no policy answers.
+
+v0.1: tool selection is a deterministic intent -> tool mapping.
+Next: replace `_plan` with an LLM tool-use loop over TOOL_SPECS (same tools, same scoping).
+"""
+
+from __future__ import annotations
+
+import re
+
+from bank_copilot.schemas import AccountResult, AccountTask, Intent, ToolCall
+from bank_copilot.tools.bank_tools import BankRepository, BankTools, ToolError
+
+NAME = "account"
+
+
+class AccountAgent:
+    def __init__(self, repo: BankRepository):
+        self.repo = repo
+
+    def run(self, task: AccountTask) -> AccountResult:
+        try:
+            tools = BankTools(self.repo, task.customer_id)
+        except ToolError as exc:
+            return AccountResult(ok=False, summary=str(exc))
+
+        handler = {
+            Intent.BALANCE: self._balance,
+            Intent.TRANSACTIONS: self._transactions,
+            Intent.SPENDING_SUMMARY: self._spending,
+            Intent.CARD_STATUS: self._cards,
+            Intent.FREEZE_CARD: self._freeze,
+        }.get(task.intent)
+        if handler is None:
+            return AccountResult(
+                ok=False, summary=f"Intent '{task.intent}' is not an account task."
+            )
+        try:
+            return handler(tools, task)
+        except ToolError as exc:
+            return AccountResult(ok=False, summary=str(exc))
+
+    # --- handlers -----------------------------------------------------------------------
+
+    def _balance(self, tools: BankTools, task: AccountTask) -> AccountResult:
+        accounts = tools.get_accounts()
+        lines = [
+            f"- {a['type'].title()} ({a['iban_masked']}): {a['balance']} {a['currency']}"
+            for a in accounts
+        ]
+        return AccountResult(
+            ok=True,
+            summary="Your accounts:\n" + "\n".join(lines),
+            tool_calls=[ToolCall(name="get_accounts", result=accounts)],
+        )
+
+    def _transactions(self, tools: BankTools, task: AccountTask) -> AccountResult:
+        args = {"limit": 5}
+        trx = tools.list_transactions(**args)
+        lines = [f"- {t['date']}  {t['description']}: {t['amount']} {t['currency']}" for t in trx]
+        return AccountResult(
+            ok=True,
+            summary="Your most recent transactions:\n" + "\n".join(lines),
+            tool_calls=[ToolCall(name="list_transactions", arguments=args, result=trx)],
+        )
+
+    def _spending(self, tools: BankTools, task: AccountTask) -> AccountResult:
+        summary = tools.spending_summary()
+        lines = [
+            f"- {cat}: {amount} {currency}"
+            for currency, cats in summary.items()
+            for cat, amount in cats.items()
+        ]
+        return AccountResult(
+            ok=True,
+            summary="Your spending by category:\n" + "\n".join(lines),
+            tool_calls=[ToolCall(name="spending_summary", result=summary)],
+        )
+
+    def _cards(self, tools: BankTools, task: AccountTask) -> AccountResult:
+        cards = tools.get_cards()
+        lines = [f"- {c['kind'].title()} card ending {c['last4']}: {c['status']}" for c in cards]
+        return AccountResult(
+            ok=True,
+            summary="Your cards:\n" + "\n".join(lines),
+            tool_calls=[ToolCall(name="get_cards", result=cards)],
+        )
+
+    def _freeze(self, tools: BankTools, task: AccountTask) -> AccountResult:
+        cards = tools.get_cards()
+        card = self._pick_card(cards, task.message)
+        if card is None:
+            options = ", ".join(f"{c['kind']} ending {c['last4']}" for c in cards)
+            return AccountResult(
+                ok=False,
+                summary=f"Which card should I freeze? Please name the last 4 digits ({options}).",
+                tool_calls=[ToolCall(name="get_cards", result=cards)],
+            )
+        args = {"card_id": card["id"], "confirm": task.confirm}
+        result = tools.freeze_card(**args)
+        call = ToolCall(name="freeze_card", arguments=args, result=result)
+        if result["requires_confirmation"]:
+            return AccountResult(
+                ok=True,
+                summary=f"I can freeze your {card['kind']} card ending {card['last4']}. "
+                "Please confirm to continue.",
+                tool_calls=[call],
+                needs_confirmation=True,
+            )
+        return AccountResult(
+            ok=True,
+            summary=f"Your {card['kind']} card ending {card['last4']} is now frozen.",
+            tool_calls=[call],
+        )
+
+    @staticmethod
+    def _pick_card(cards: list[dict], message: str) -> dict | None:
+        digits = set(re.findall(r"\b\d{4}\b", message))
+        matches = [c for c in cards if c["last4"] in digits]
+        if len(matches) == 1:
+            return matches[0]
+        if not digits and len(cards) == 1:
+            return cards[0]
+        lowered = message.lower()
+        by_kind = [c for c in cards if c["kind"] in lowered]
+        return by_kind[0] if len(by_kind) == 1 else None
