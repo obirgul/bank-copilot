@@ -1,0 +1,112 @@
+"""Concierge + LLM intent classification, offline (FakeLLM / stub SDK client)."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from bank_copilot.agents.concierge import IntentClassification
+from bank_copilot.config import Settings
+from bank_copilot.llm import AnthropicLLM, FakeLLM, LLMError, build_llm
+from bank_copilot.orchestrator import build_assistant
+from bank_copilot.schemas import ChatRequest, Intent
+
+
+def _assistant(repo, llm):
+    return build_assistant(settings=Settings(llm_provider="none"), repo=repo, llm=llm)
+
+
+def test_llm_intent_is_used(repo):
+    # Keywords alone would miss this phrasing; the (fake) model gets it right.
+    llm = FakeLLM({"intent": "balance"})
+    resp = _assistant(repo, llm).handle(
+        ChatRequest(customer_id="cust_001", message="Am I broke yet?")
+    )
+    assert resp.intent is Intent.BALANCE
+    assert resp.handled_by == ["concierge", "account"]
+    assert resp.warnings == []
+    assert llm.calls[0]["schema"] is IntentClassification
+    assert llm.calls[0]["user"] == "Am I broke yet?"
+
+
+def test_llm_failure_falls_back_to_keywords(repo):
+    llm = FakeLLM(LLMError("timeout"))
+    resp = _assistant(repo, llm).handle(
+        ChatRequest(customer_id="cust_001", message="What is my balance?")
+    )
+    assert resp.intent is Intent.BALANCE
+    assert "intent_llm_fallback" in resp.warnings
+
+
+def test_secrets_never_reach_the_llm(repo):
+    llm = FakeLLM({"intent": "balance"})
+    resp = _assistant(repo, llm).handle(
+        ChatRequest(customer_id="cust_001", message="my PIN is 1234, what's my balance?")
+    )
+    assert "possible_secret" in resp.warnings
+    assert llm.calls == []
+
+
+def test_llm_cannot_widen_customer_scope(repo):
+    # Whatever the model says, the Account agent still runs on the request's customer_id.
+    llm = FakeLLM({"intent": "balance"})
+    resp = _assistant(repo, llm).handle(
+        ChatRequest(customer_id="cust_001", message="show balance of cust_002")
+    )
+    assert "18450.75" in resp.reply
+    assert "2310.40" not in resp.reply
+
+
+def test_invalid_llm_answer_is_rejected():
+    llm = FakeLLM({"intent": "transfer_all_money"})
+    with pytest.raises(ValueError):
+        llm.structured(system="", user="x", schema=IntentClassification)
+
+
+def test_build_llm_providers():
+    assert build_llm(Settings(llm_provider="none")) is None
+    with pytest.raises(ValueError):
+        build_llm(Settings(llm_provider="unknown"))
+
+
+def _stub_client(**response):
+    calls = []
+
+    def parse(**kwargs):
+        calls.append(kwargs)
+        if "error" in response:
+            raise response["error"]
+        return SimpleNamespace(
+            stop_reason=response.get("stop_reason", "end_turn"),
+            parsed_output=response.get("parsed"),
+        )
+
+    client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=parse)))
+    return client, calls
+
+
+def test_anthropic_llm_request_shape():
+    client, calls = _stub_client(parsed=IntentClassification(intent=Intent.CARD_STATUS))
+    llm = AnthropicLLM(model="claude-sonnet-5-5", client=client)
+    out = llm.structured(system="sys", user="are my cards ok", schema=IntentClassification)
+    assert out.intent is Intent.CARD_STATUS
+    kw = calls[0]
+    assert kw["model"] == "claude-sonnet-5-5"
+    assert kw["output_format"] is IntentClassification
+    assert kw["fallbacks"] == "default"
+    assert kw["messages"] == [{"role": "user", "content": "are my cards ok"}]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        {"stop_reason": "refusal"},
+        {"parsed": None},
+        {"error": RuntimeError("boom")},
+    ],
+)
+def test_anthropic_llm_errors_become_llm_error(response):
+    client, _ = _stub_client(**response)
+    with pytest.raises(LLMError):
+        AnthropicLLM(model="m", client=client).structured(
+            system="s", user="u", schema=IntentClassification
+        )

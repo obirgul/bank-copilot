@@ -5,9 +5,10 @@ mock core-banking backend. Customers ask in plain language ("What's my balance?"
 "How much did I spend on dining?", "I lost my card, freeze it") and get grounded,
 account-specific answers, while sensitive actions stay behind explicit confirmation.
 
-> Status: **v0.1 scaffold.** The agents run fully offline with a deterministic, rule-based
-> router so the architecture, contracts and safety boundaries can be tested before an LLM
-> is plugged in. All data is fictional.
+> Status: **v0.1 scaffold + LLM intent classification.** By default the agents run fully
+> offline with a deterministic, rule-based router. Set `LLM_PROVIDER=anthropic` to let
+> Claude classify intents with structured output; the keyword router stays as the
+> fallback. All data is fictional.
 
 ## Architecture
 
@@ -87,6 +88,18 @@ make run              # http://localhost:8000, interactive docs at /docs
 
 If `python3.13` is not on your PATH, pass your interpreter: `make install PY=python3.12`.
 
+Optional, LLM intent classification with Claude:
+
+```bash
+.venv/bin/pip install -e ".[llm]"
+export LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=...   # model: LLM_MODEL, default claude-sonnet-5-5
+make run
+```
+
+Safety screening runs before the model call, so card numbers and secrets are never sent
+to it. If the call fails or is declined, the keyword router answers and the response
+carries the warning `intent_llm_fallback`.
+
 Try it:
 
 ```bash
@@ -99,8 +112,8 @@ Mock customers: `cust_001` (two TRY accounts, debit + credit card) and `cust_002
 
 ## Roadmap
 
-1. **LLM in the Concierge** – intent classification with structured (JSON) output,
-   multi-turn conversation memory, replies grounded only on the Account agent's result.
+1. **LLM in the Concierge** – intent classification with structured (JSON) output
+   (done), multi-turn conversation memory, replies grounded only on the Account agent's result.
 2. **LLM tool-use loop in the Account agent** – the model chooses from `TOOL_SPECS`; the
    same customer scoping and confirmation rules apply.
 3. **Authentication** – replace `customer_id` in the body with a session/JWT.

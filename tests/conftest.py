@@ -1,6 +1,6 @@
 import pytest
 
-from bank_copilot.config import DEFAULT_DATA_PATH
+from bank_copilot.config import DEFAULT_DATA_PATH, Settings
 from bank_copilot.orchestrator import build_assistant
 from bank_copilot.tools.bank_tools import BankRepository
 
@@ -13,4 +13,5 @@ def repo() -> BankRepository:
 
 @pytest.fixture
 def assistant(repo):
-    return build_assistant(repo=repo)
+    # Explicit offline settings: a local LLM_PROVIDER must never make tests call an API.
+    return build_assistant(settings=Settings(llm_provider="none"), repo=repo)
