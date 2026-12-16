@@ -6,8 +6,9 @@ mock core-banking backend. Customers ask in plain language ("What's my balance?"
 account-specific answers, while sensitive actions stay behind explicit confirmation.
 
 > Status: **v0.2.** Two agents over PostgreSQL with per-agent database roles and
-> row-level security. Intents are classified by Claude (structured output) when
-> `LLM_PROVIDER=anthropic`, otherwise by a deterministic keyword router. Without
+> row-level security. Intents are classified by an LLM (structured output) when
+> `LLM_PROVIDER` is `anthropic` (Claude) or `openai_compatible` (e.g. a local model in
+> LM Studio or Ollama), otherwise by a deterministic keyword router. Without
 > `DATABASE_URL` everything runs offline on an in-memory fixture. All data is fictional.
 
 ## Architecture
@@ -146,6 +147,21 @@ Optional, LLM intent classification with Claude:
 export LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=...   # model: LLM_MODEL, default claude-sonnet-5-5
 make run
 ```
+
+Or with a local model, no API key needed. Load a model in LM Studio (or Ollama), start its
+server, then:
+
+```bash
+export LLM_PROVIDER=openai_compatible
+export LLM_BASE_URL=http://localhost:1234/v1   # Ollama: http://localhost:11434/v1
+export LLM_MODEL=qwen3-8b                      # the model id the server lists at /v1/models
+make run
+```
+
+Run the model on the host, not in Docker (containers cannot use the Apple GPU). For
+`make up`, use `LLM_BASE_URL=http://host.docker.internal:1234/v1`. Any server that accepts
+`response_format: json_schema` works; small models that break the schema trigger the
+fallback below.
 
 Safety screening runs before the model call, so card numbers and secrets are never sent
 to it. If the call fails or is declined, the keyword router answers and the response

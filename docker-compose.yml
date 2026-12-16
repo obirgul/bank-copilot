@@ -42,6 +42,8 @@ services:
       DATABASE_URL: postgresql+psycopg://${APP_DB_USER:-bank_copilot_app}:${APP_DB_PASSWORD:-bank_copilot_app_dev}@db:5432/${POSTGRES_DB:-bank_copilot}
       LLM_PROVIDER: ${LLM_PROVIDER:-none}
       LLM_MODEL: ${LLM_MODEL:-claude-sonnet-5-5}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
       - "${API_PORT:-8000}:8000"

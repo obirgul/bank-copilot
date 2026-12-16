@@ -6,7 +6,7 @@ import pytest
 
 from bank_copilot.agents.concierge.prompts import IntentClassification
 from bank_copilot.config import Settings
-from bank_copilot.llm import AnthropicLLM, FakeLLM, LLMError, build_llm
+from bank_copilot.llm import AnthropicLLM, FakeLLM, LLMError, OpenAICompatibleLLM, build_llm
 from bank_copilot.orchestrator import build_assistant
 from bank_copilot.schemas import ChatRequest, Intent
 
@@ -110,3 +110,80 @@ def test_anthropic_llm_errors_become_llm_error(response):
         AnthropicLLM(model="m", client=client).structured(
             system="s", user="u", schema=IntentClassification
         )
+
+
+def _openai_stub(content=None, finish_reason="stop", error=None, no_choices=False):
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        if error is not None:
+            raise error
+        choices = (
+            []
+            if no_choices
+            else [
+                SimpleNamespace(
+                    message=SimpleNamespace(content=content), finish_reason=finish_reason
+                )
+            ]
+        )
+        return SimpleNamespace(choices=choices)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    return client, calls
+
+
+def test_openai_compatible_request_shape():
+    client, calls = _openai_stub(content='{"intent": "card_status"}')
+    llm = OpenAICompatibleLLM(model="qwen3-8b", base_url="http://x/v1", client=client)
+    out = llm.structured(system="sys", user="are my cards ok", schema=IntentClassification)
+    assert out.intent is Intent.CARD_STATUS
+    kw = calls[0]
+    assert kw["model"] == "qwen3-8b"
+    assert kw["messages"] == [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "are my cards ok"},
+    ]
+    fmt = kw["response_format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["json_schema"]["name"] == "IntentClassification"
+    assert fmt["json_schema"]["schema"] == IntentClassification.model_json_schema()
+
+
+@pytest.mark.parametrize(
+    "stub",
+    [
+        {"error": ConnectionError("refused")},
+        {"no_choices": True},
+        {"content": None, "finish_reason": "length"},
+        {"content": "not json"},
+        {"content": '{"intent": "transfer_all_money"}'},
+    ],
+)
+def test_openai_compatible_errors_become_llm_error(stub):
+    client, _ = _openai_stub(**stub)
+    with pytest.raises(LLMError):
+        OpenAICompatibleLLM(model="m", base_url="http://x/v1", client=client).structured(
+            system="s", user="u", schema=IntentClassification
+        )
+
+
+def test_build_llm_openai_compatible():
+    llm = build_llm(
+        Settings(llm_provider="openai_compatible", llm_model="m", llm_base_url="http://x/v1")
+    )
+    assert isinstance(llm, OpenAICompatibleLLM)
+    with pytest.raises(ValueError):
+        build_llm(Settings(llm_provider="openai_compatible", llm_base_url=""))
+
+
+def test_local_model_end_to_end_with_fallback(data):
+    # A broken local answer must not break the chat: keyword router takes over.
+    client, _ = _openai_stub(content="Sure! The intent is balance.")
+    llm = OpenAICompatibleLLM(model="m", base_url="http://x/v1", client=client)
+    resp = _assistant(data, llm).handle(
+        ChatRequest(customer_id="cust_001", message="What is my balance?")
+    )
+    assert resp.intent is Intent.BALANCE
+    assert "intent_llm_fallback" in resp.warnings
