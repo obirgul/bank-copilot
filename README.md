@@ -8,7 +8,9 @@ account-specific answers, while sensitive actions stay behind explicit confirmat
 > Status: **v0.2.** Two agents over PostgreSQL with per-agent database roles and
 > row-level security. Intents are classified by an LLM (structured output) when
 > `LLM_PROVIDER` is `anthropic` (Claude) or `openai_compatible` (e.g. a local model in
-> LM Studio or Ollama), otherwise by a deterministic keyword router. Conversations
+> LM Studio or Ollama), otherwise by a deterministic keyword router. With an LLM the
+> Account agent also picks its own tools and arguments in a bounded tool-use loop
+> ("son 3 market harcamam" -> `list_transactions(limit=3, category=groceries)`). Conversations
 > are multi-turn (the last 10 messages are context) and replies come in English or
 > Turkish: grounded templates, rewritten by the LLM when one is configured; a grounding
 > check rejects any number that is not in the bank's data. Without
@@ -53,6 +55,27 @@ read and change data. The Account agent only ever receives a structured task wit
 `customer_id` from the authenticated request (never from the message text), so a prompt
 injection in the chat cannot widen its reach. Each side can later get its own model, prompt
 and evaluation set.
+
+### Account agent: tool-use loop
+
+With an LLM configured (and `ACCOUNT_TOOL_LOOP=true`, the default), the Account agent
+asks the model which tools to call, runs them, shows the model the results, and repeats
+until the model needs nothing more (at most 3 rounds, 3 calls per round). Each step is a
+structured output (`AgentStep`) limited to the known tool names and argument shapes, so
+the loop works the same with Claude or a small local model and needs no vendor-specific
+tool-calling API. Guard rails, enforced in code rather than in the prompt:
+
+- the tools are bound to the request's customer; the model never names a customer;
+- `freeze_card` runs only for the `freeze_card` intent and at most once; `confirm` comes
+  from the request, never from the model;
+- the model names a card only by last 4 digits that occur in the customer's message (or
+  the Concierge's card hint), and it is looked up among that customer's own cards;
+- repeated calls end the loop; arguments are clamped (`limit` 1-20, known categories).
+
+If the model fails, the agent falls back to a fixed intent -> tool plan (warning
+`account_llm_fallback`); if the loop never called the tool the intent needs, the plan adds
+it (`account_llm_incomplete`). Several tools in one answer ("balance and spending
+summary") produce a combined result.
 
 ### Safety boundaries
 
@@ -102,9 +125,9 @@ src/bank_copilot/
   api/                  FastAPI app factory, dependencies, routes (/health, /chat)
   agents/
     concierge/          Agent 1: agent.py, prompts.py (LLM), rules.py (safety, keyword router)
-    account/            Agent 2: agent.py
-  tools/                customer-scoped tools + provider-agnostic TOOL_SPECS
-  llm/                  LLMClient protocol, Anthropic client, FakeLLM
+    account/            Agent 2: agent.py (tool-use loop + intent plan), prompts.py (step schema)
+  tools/                customer-scoped tools + provider-agnostic TOOL_SPECS (for MCP later)
+  llm/                  LLMClient protocol, Anthropic + OpenAI-compatible clients, FakeLLM
   repositories/         data-access contracts (base.py) + memory.py (JSON) + sql.py (Postgres)
   db/                   SQLAlchemy models per schema, agent roles, agent-scoped sessions
   schemas.py            API/agent contracts: ChatRequest/Response, AccountTask/Result, Intent
@@ -221,8 +244,8 @@ Settings such as `LLM_PROVIDER` / `LLM_BASE_URL` come from a local `.env` (see
 
 1. **LLM in the Concierge** – intent classification with structured (JSON) output
    (done), multi-turn conversation memory, replies grounded only on the Account agent's result.
-2. **LLM tool-use loop in the Account agent** – the model chooses from `TOOL_SPECS`; the
-   same customer scoping and confirmation rules apply.
+2. **LLM tool-use loop in the Account agent** – the model chooses the tools and their
+   arguments; the same customer scoping and confirmation rules apply (done).
 3. **Authentication** – replace `customer_id` in the body with a session/JWT.
 4. **Evaluation** – a fixed set of conversations with expected intents, tool calls and
    refusals; run in CI to compare models and prompts.

@@ -14,6 +14,18 @@ from typing import Any
 
 from bank_copilot.repositories import BankRepository
 
+# Categories used by the mock data; `list_transactions(category=...)` filters on them.
+TRANSACTION_CATEGORIES = (
+    "dining",
+    "groceries",
+    "rent",
+    "salary",
+    "shopping",
+    "subscriptions",
+    "transfer",
+    "transport",
+)
+
 
 class ToolError(Exception):
     """Raised when a tool call is invalid or not allowed for this customer."""

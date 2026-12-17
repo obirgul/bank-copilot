@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
+from bank_copilot.agents.account import AccountAgent
+from bank_copilot.agents.account.prompts import AgentStep
 from bank_copilot.config import Settings
+from bank_copilot.llm import FakeLLM
 from bank_copilot.orchestrator import build_assistant
-from bank_copilot.schemas import ChatRequest
+from bank_copilot.schemas import AccountTask, ChatRequest, Intent
 
 
 def _assistant(sql_data):
@@ -73,3 +76,29 @@ def test_faq_turkish_keywords_from_postgres(sql_data):
     )
     assert resp.handled_by == ["concierge"]
     assert "1-3 iş günü" in resp.reply
+
+
+def test_tool_loop_on_postgres_is_scoped_and_audited(sql_data, db):
+    # The model asks for filtered transactions; RLS still limits rows to cust_001.
+    steps = iter(
+        [
+            {"calls": [{"tool": "list_transactions", "limit": 3, "category": "groceries",
+                        "card_last4": ""}]},
+            {"calls": []},
+        ]
+    )  # fmt: skip
+    agent = AccountAgent(sql_data, llm=FakeLLM(by_schema={AgentStep: lambda _: next(steps)}))
+    result = agent.run(
+        AccountTask(customer_id="cust_001", intent=Intent.TRANSACTIONS, message="market")
+    )
+    [call] = result.tool_calls
+    assert call.result and all(t["category"] == "groceries" for t in call.result)
+    with db.connect() as conn:
+        audit = conn.execute(
+            text(
+                "SELECT tool, arguments FROM audit.tool_calls "
+                "WHERE customer_id = 'cust_001' ORDER BY id DESC LIMIT 1"
+            )
+        ).one()
+    assert audit.tool == "list_transactions"
+    assert audit.arguments == {"limit": 3, "category": "groceries"}

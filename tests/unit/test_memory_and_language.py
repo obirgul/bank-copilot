@@ -17,7 +17,9 @@ from tests.unit.test_llm import echo_draft
 
 
 def _assistant(data, llm=None):
-    return build_assistant(settings=Settings(llm_provider="none"), data=data, llm=llm)
+    return build_assistant(
+        settings=Settings(llm_provider="none", account_tool_loop=False), data=data, llm=llm
+    )
 
 
 def _req(message, customer="cust_001", history=(), confirm=False):
@@ -371,3 +373,13 @@ def test_reasoning_markers_do_not_flag_normal_replies():
     assert not replies.leaks_reasoning("Let me know if you need anything else.")
     assert not replies.leaks_reasoning("If you need to freeze a card, tell me which one.")
     assert replies.leaks_reasoning("Thinking Process: the customer wants cards")
+
+
+def test_turkish_letters_override_the_model_language(data):
+    # The model follows an earlier English turn; "ı" in the message says Turkish.
+    llm = FakeLLM(by_schema={IntentClassification: {"intent": "card_status", "language": "en"}})
+    history = [ChatTurn(role="user", content="show my last 2 transactions")]
+    resp = _assistant(data, llm).handle(
+        ChatRequest(customer_id="cust_001", message="kartlarımın durumu ne", history=history)
+    )
+    assert "Kartlarınız" in resp.reply

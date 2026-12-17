@@ -92,6 +92,8 @@ class AccountResult(BaseModel):
     # outcome names the case (e.g. "balance", "freeze_needs_confirmation"), data its facts.
     outcome: str = ""
     data: dict[str, Any] = Field(default_factory=dict)
+    # e.g. account_llm_fallback: the tool-use loop failed and the intent plan answered.
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ChatResponse(BaseModel):

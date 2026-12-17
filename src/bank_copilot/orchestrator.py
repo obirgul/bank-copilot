@@ -28,4 +28,5 @@ def build_assistant(
     settings = settings or Settings.from_env()
     data = data if data is not None else build_data_access(settings)
     llm = llm if llm is not None else build_llm(settings)
-    return ConciergeAgent(account_agent=AccountAgent(data), data=data, llm=llm)
+    account_llm = llm if settings.account_tool_loop else None
+    return ConciergeAgent(account_agent=AccountAgent(data, llm=account_llm), data=data, llm=llm)

@@ -86,7 +86,9 @@ def test_faq_matches_turkish_keywords(assistant):
 def test_unmatched_faq_lists_topics_instead_of_asking_to_rephrase(data):
     # The (fake) model says general_faq, but no FAQ keyword is in the message.
     llm = FakeLLM({"intent": "general_faq"})
-    assistant = build_assistant(settings=Settings(llm_provider="none"), data=data, llm=llm)
+    assistant = build_assistant(
+        settings=Settings(llm_provider="none", account_tool_loop=False), data=data, llm=llm
+    )
     resp = assistant.handle(
         ChatRequest(customer_id="cust_002", message="hangi genel sorulara bakabiliyorsun")
     )

@@ -12,7 +12,9 @@ from bank_copilot.schemas import ChatRequest, Intent
 
 
 def _assistant(data, llm):
-    return build_assistant(settings=Settings(llm_provider="none"), data=data, llm=llm)
+    return build_assistant(
+        settings=Settings(llm_provider="none", account_tool_loop=False), data=data, llm=llm
+    )
 
 
 def echo_draft(user: str) -> dict:

@@ -18,6 +18,9 @@ class Settings:
     # empty for local servers.
     llm_base_url: str = ""
     llm_api_key: str = ""
+    # With an LLM: the Account agent picks its tools in a tool-use loop. False keeps the
+    # deterministic intent -> tool plan (e.g. to compare the two).
+    account_tool_loop: bool = True
     # Empty -> in-memory JSON fixture (offline). Set -> PostgreSQL, e.g.
     # postgresql+psycopg://bank_copilot_app:...@localhost:5432/bank_copilot
     database_url: str = ""
@@ -31,6 +34,8 @@ class Settings:
             llm_model=os.getenv("LLM_MODEL", "claude-sonnet-5-5"),
             llm_base_url=os.getenv("LLM_BASE_URL", ""),
             llm_api_key=os.getenv("LLM_API_KEY", ""),
+            account_tool_loop=os.getenv("ACCOUNT_TOOL_LOOP", "true").strip().lower()
+            not in ("0", "false", "no", "off"),
             database_url=os.getenv("DATABASE_URL", ""),
             mock_data_path=Path(os.getenv("MOCK_DATA_PATH") or DEFAULT_DATA_PATH),
         )

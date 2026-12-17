@@ -36,9 +36,9 @@ TEXT: dict[str, dict[Language, str]] = {
         "en": (
             "What I can and can't do, by topic:\n"
             "- Accounts: I can show your balances. I can't open or close accounts.\n"
-            "- Transactions and spending: I can list your 5 most recent transactions and "
-            "sum up your spending by category. I can't filter them by card or show older "
-            "ones.\n"
+            "- Transactions and spending: I can list your most recent transactions (up to "
+            "20, also by category such as groceries, rent or dining) and sum up your "
+            "spending by category. I can't filter them by card.\n"
             "- Transfers (EFT/FAST, SWIFT): I can show the transfers you sent or received "
             "among your recent transactions, and answer general questions: how fast EFT/FAST "
             "is, how long SWIFT takes and what transfers cost. I can't send money, make "
@@ -53,9 +53,9 @@ TEXT: dict[str, dict[Language, str]] = {
         "tr": (
             "Konulara göre yapabildiklerim ve yapamadıklarım:\n"
             "- Hesaplar: Bakiyelerinizi gösterebilirim. Hesap açamam veya kapatamam.\n"
-            "- İşlemler ve harcamalar: Son 5 işleminizi listeleyebilir, harcamalarınızı "
-            "kategorilere göre özetleyebilirim. İşlemleri karta göre ayıramam, daha eski "
-            "işlemleri gösteremem.\n"
+            "- İşlemler ve harcamalar: Son işlemlerinizi (en fazla 20, isterseniz market, "
+            "kira, yeme-içme gibi bir kategoriye göre) listeleyebilir, harcamalarınızı "
+            "kategorilere göre özetleyebilirim. İşlemleri karta göre ayıramam.\n"
             "- Havaleler (EFT/FAST, SWIFT): Son işlemleriniz arasındaki gönderdiğiniz ve "
             "aldığınız havaleleri gösterebilir; EFT/FAST'in ne kadar hızlı olduğu, SWIFT'in "
             "ne kadar sürdüğü ve havale ücretleri gibi genel soruları yanıtlayabilirim. Para "
@@ -151,6 +151,8 @@ def _card_tr(card: dict[str, Any]) -> str:
 
 
 def _account_reply_tr(outcome: str, data: dict[str, Any]) -> str:
+    if outcome == "combined":
+        return "\n\n".join(_account_reply_tr(p["outcome"], p["data"]) for p in data["parts"])
     if outcome == "balance":
         lines = [
             f"- {ACCOUNT_TYPES_TR.get(a['type'], a['type'])} ({a['iban_masked']}): "
@@ -159,11 +161,19 @@ def _account_reply_tr(outcome: str, data: dict[str, Any]) -> str:
         ]
         return "Hesaplarınız:\n" + "\n".join(lines)
     if outcome == "transactions":
+        if not data["transactions"]:
+            return "Bu kritere uyan işlem bulunamadı."
+        category = data.get("category")
+        title = (
+            f"Son işlemleriniz ({CATEGORIES_TR.get(category, category)}):"
+            if category
+            else "Son işlemleriniz:"
+        )
         lines = [
             f"- {t['date']}  {t['description']}: {t['amount']} {t['currency']}"
             for t in data["transactions"]
         ]
-        return "Son işlemleriniz:\n" + "\n".join(lines)
+        return title + "\n" + "\n".join(lines)
     if outcome == "spending":
         lines = [
             f"- {CATEGORIES_TR.get(cat, cat)}: {amount} {currency}"
@@ -182,6 +192,8 @@ def _account_reply_tr(outcome: str, data: dict[str, Any]) -> str:
         return f"Hangi kartı dondurmamı istersiniz? Lütfen son 4 hanesini yazın ({options})."
     if outcome == "freeze_needs_confirmation":
         return f"{_card_tr(data['card'])}nızı dondurabilirim. Devam etmek için lütfen onaylayın."
+    if outcome == "already_frozen":
+        return f"{_card_tr(data['card'])}nız zaten dondurulmuş durumda."
     if outcome == "frozen":
         return f"{_card_tr(data['card'])}nız artık donduruldu."
     return "Üzgünüm, bu işlemi tamamlayamadım."

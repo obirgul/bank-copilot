@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bank_copilot.tools.bank_tools import BankTools
+from bank_copilot.tools.bank_tools import TRANSACTION_CATEGORIES, BankTools
 
 _NO_ARGS: dict[str, Any] = {"type": "object", "properties": {}}
 
@@ -21,7 +21,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50},
-                "category": {"type": "string"},
+                "category": {"type": "string", "enum": list(TRANSACTION_CATEGORIES)},
             },
         },
     },

@@ -108,7 +108,7 @@ class ConciergeAgent:
                 handled_by=[NAME, ACCOUNT_NAME],
                 tool_calls=result.tool_calls,
                 needs_confirmation=result.needs_confirmation,
-                warnings=warnings,
+                warnings=[*warnings, *result.warnings],
             )
         else:
             draft = self._answer_directly(intent, request.message, language)
@@ -156,6 +156,9 @@ class ConciergeAgent:
                     # No language signal in the message ("test", "9034"): small models
                     # guess English; the conversation or the customer's preference decides.
                     result.language = replies.detect_language(message, history, preferred_language)
+                elif any(ch in replies.TR_CHARS for ch in message):
+                    # Turkish letters settle it; a model can follow an earlier English turn.
+                    result.language = "tr"
                 return result, []
             except LLMError as exc:
                 log.warning("LLM intent classification failed, using keyword router: %s", exc)

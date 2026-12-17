@@ -45,6 +45,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-claude-sonnet-5-5}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
+      ACCOUNT_TOOL_LOOP: ${ACCOUNT_TOOL_LOOP:-true}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     ports:
       - "${API_PORT:-8000}:8000"
