@@ -75,9 +75,13 @@ export default function ChatScreen({ customerId, onSwitchCustomer, onUnauthorize
     };
   }, [customerId, handleError]);
 
+  // Follow the thread only when a message is added or a conversation loads (the last id
+  // changes) or a reply is on its way. In-place updates, like rating a reply, keep the
+  // reader where they are.
+  const lastMessageId = messages[messages.length - 1]?.id;
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages, sending]);
+  }, [lastMessageId, sending]);
 
   function setActive(id: string | null) {
     activeRef.current = id;
