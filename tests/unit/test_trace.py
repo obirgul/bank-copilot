@@ -19,7 +19,10 @@ def _ask(data, llm, message, **settings):
 
 
 def _echo(user: str) -> dict:
-    return {"reply": user.split("(the only source of facts):\n", 1)[-1].split("\n\n")[0]}
+    return {
+        "uncovered": "",
+        "reply": user.split("(the only source of facts):\n", 1)[-1].split("\n\n")[0],
+    }
 
 
 def test_rules_only_turn(data):

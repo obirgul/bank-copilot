@@ -143,6 +143,10 @@ class Trace(BaseModel):
     total_ms: int = 0
     stages_ms: dict[str, int] = Field(default_factory=dict)  # classify, account, reply
     llm_calls: list[LLMCallTrace] = Field(default_factory=list)
+    # What the reply writer said it could not answer (its own words, unchecked).
+    reply_uncovered: str | None = None
+    # A reply written by the LLM but not sent (ungrounded, reasoning leak, too long).
+    rejected_reply: str | None = None
 
 
 # --- Chat history (HTTP contract of /api/*) -------------------------------------------------

@@ -68,7 +68,19 @@ function TraceSection({ trace }: { trace: Trace }) {
             </dd>
           </>
         )}
+        {trace.reply_uncovered && (
+          <>
+            <dt>Not covered</dt>
+            <dd>{trace.reply_uncovered}</dd>
+          </>
+        )}
       </dl>
+      {trace.rejected_reply && (
+        <>
+          <div className="details-label">Rejected LLM reply (template sent instead)</div>
+          <pre className="rejected-reply">{trace.rejected_reply}</pre>
+        </>
+      )}
       {trace.llm_calls.length > 0 && (
         <>
           <div className="details-label">LLM calls ({trace.llm_calls.length})</div>

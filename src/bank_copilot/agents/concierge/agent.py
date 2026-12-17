@@ -69,6 +69,11 @@ OUT_OF_SCOPE_REPLY = replies.text("out_of_scope", "en")
 SECURITY_REPLY = replies.text("security", "en")
 
 REPLY_MAX_CHARS = 2000
+# Answers that must not be sent twice in a row, and what to say instead.
+NO_REPEAT = {
+    Intent.CAPABILITIES: "capabilities_no_more",
+    Intent.GENERAL_FAQ: "no_more_detail",
+}
 # Token caps per call. A thinking model can otherwise run on for minutes; a capped answer
 # is incomplete JSON, which fails validation and falls back to rules / the template.
 CLASSIFY_MAX_TOKENS = 300
@@ -93,6 +98,8 @@ class ConciergeAgent:
             total_ms=_ms(start),
             stages_ms=turn.stages_ms,
             llm_calls=[LLMCallTrace(**asdict(c)) for c in calls],
+            reply_uncovered=turn.reply_uncovered,
+            rejected_reply=turn.rejected_reply,
         )
         return response
 
@@ -155,12 +162,18 @@ class ConciergeAgent:
         if self.llm is not None and "intent_llm_fallback" not in warnings:
             with turn.stage("reply"):
                 response.reply = self.write_reply(
-                    request, language, draft, [draft, *facts], response.warnings, kind
+                    request, language, draft, [draft, *facts], response.warnings, kind, turn
                 )
-            # Small models repeat themselves on "what else?": answer that honestly instead.
-            if intent is Intent.CAPABILITIES and replies.repeats(response.reply, request.history):
-                response.reply = replies.text("capabilities_no_more", language)
-                response.warnings.append("reply_repeated")
+        # Asked for more ("what else?", "and in Istanbul?") and the answer is the same as
+        # last time: say there is nothing more instead of sending it again. A reply that
+        # already says which part it cannot answer is left alone.
+        if (
+            intent in NO_REPEAT
+            and "reply_partial" not in response.warnings
+            and replies.repeats(response.reply, request.history)
+        ):
+            response.reply = replies.text(NO_REPEAT[intent], language)
+            response.warnings.append("reply_repeated")
         return response
 
     # --- steps --------------------------------------------------------------------------
@@ -225,6 +238,7 @@ class ConciergeAgent:
         sources: list,
         warnings: list[str],
         kind: str = "DRAFT reply",
+        turn: _Turn | None = None,
     ) -> str:
         """LLM rewrite of the grounded draft for this conversation; the draft on failure."""
         assert self.llm is not None
@@ -246,17 +260,29 @@ class ConciergeAgent:
             return draft
 
         reply = result.reply.strip()
+        turn = turn or _Turn()
+        turn.reply_uncovered = result.uncovered.strip() or None
+        turn.rejected_reply = reply or None  # cleared below once the reply is accepted
+        partial = replies.quotes_message(
+            result.uncovered, request.message
+        ) and replies.beyond_sources(result.uncovered, sources)
+        if partial:
+            # Part of the question has no answer in the facts; the reply should say so.
+            warnings.append("reply_partial")
+        # The template answers only what the data covers: then it says so, too.
+        template = f"{draft}\n\n{replies.text('partial_answer', language)}" if partial else draft
         if not reply or len(reply) > REPLY_MAX_CHARS:
             warnings.append("reply_llm_fallback")
-            return draft
+            return template
         if replies.leaks_reasoning(reply):
             log.warning("LLM reply contains the model's own reasoning, using the template")
             warnings.append("reply_leaked_reasoning")
-            return draft
+            return template
         if unknown := replies.ungrounded_numbers(reply, sources):
             log.warning("LLM reply has numbers not in the facts %s, using the template", unknown)
             warnings.append("reply_ungrounded")
-            return draft
+            return template
+        turn.rejected_reply = None
         return reply
 
     def _answer_directly(
@@ -297,6 +323,8 @@ class _Turn:
 
     intent_source: str = "llm"
     stages_ms: dict[str, int] = field(default_factory=dict)
+    reply_uncovered: str | None = None
+    rejected_reply: str | None = None
 
     @contextmanager
     def stage(self, name: str) -> Iterator[None]:

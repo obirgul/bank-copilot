@@ -20,7 +20,7 @@ def _assistant(data, llm):
 
 def echo_draft(user: str) -> dict:
     """Fake reply writer: returns the grounded draft unchanged."""
-    return {"reply": user.split("(the only source of facts):\n", 1)[1]}
+    return {"uncovered": "", "reply": user.split("(the only source of facts):\n", 1)[1]}
 
 
 def fake_llm(intent_answer) -> FakeLLM:

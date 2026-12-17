@@ -188,21 +188,21 @@ def _writer(reply):
 
 def test_llm_reply_is_used_when_grounded(data):
     reply = "Vadesiz hesabınızda 18450.75 TRY, birikim hesabınızda 72000.00 TRY var."
-    resp = _assistant(data, _writer({"reply": reply})).handle(_req("param var mı"))
+    resp = _assistant(data, _writer({"uncovered": "", "reply": reply})).handle(_req("param var mı"))
     assert resp.reply == reply
     assert resp.warnings == []
 
 
 def test_llm_reply_with_invented_number_falls_back_to_template(data):
-    resp = _assistant(data, _writer({"reply": "Hesabınızda 99999.99 TRY var."})).handle(
-        _req("param var mı")
-    )
+    resp = _assistant(
+        data, _writer({"uncovered": "", "reply": "Hesabınızda 99999.99 TRY var."})
+    ).handle(_req("param var mı"))
     assert resp.reply.startswith("Hesaplarınız:")
     assert "reply_ungrounded" in resp.warnings
 
 
 def test_llm_reply_reformatted_number_is_rejected(data):
-    resp = _assistant(data, _writer({"reply": "Bakiyeniz 18.450,75 TRY."})).handle(
+    resp = _assistant(data, _writer({"uncovered": "", "reply": "Bakiyeniz 18.450,75 TRY."})).handle(
         _req("param var mı")
     )
     assert "reply_ungrounded" in resp.warnings
@@ -261,7 +261,10 @@ def test_capabilities_are_given_to_the_llm_as_a_reference(data):
     llm = FakeLLM(
         by_schema={
             IntentClassification: {"intent": "capabilities", "language": "tr"},
-            ReplyDraft: {"reply": "Havale yapamam ama EFT/FAST ve SWIFT sürelerini anlatabilirim."},
+            ReplyDraft: {
+                "uncovered": "",
+                "reply": "Havale yapamam ama EFT/FAST ve SWIFT sürelerini anlatabilirim.",
+            },
         }
     )
     history = [("user", "havale ile ilgili neye yardımcı olabiliyorsun")]
@@ -277,7 +280,7 @@ def test_counting_list_items_is_grounded(data):
     llm = FakeLLM(
         by_schema={
             IntentClassification: {"intent": "card_status", "language": "tr"},
-            ReplyDraft: {"reply": "2 kartınız var: 4821 ve 9034, ikisi de aktif."},
+            ReplyDraft: {"uncovered": "", "reply": "2 kartınız var: 4821 ve 9034, ikisi de aktif."},
         }
     )
     resp = _assistant(data, llm).handle(_req("kaç kartım var"))
@@ -323,7 +326,7 @@ def test_repeated_capability_answer_becomes_no_more(data):
     llm = FakeLLM(
         by_schema={
             IntentClassification: {"intent": "capabilities", "language": "tr"},
-            ReplyDraft: {"reply": previous},
+            ReplyDraft: {"uncovered": "", "reply": previous},
         }
     )
     history = [("user", "havale ile ilgili neler yapabilirsin"), ("assistant", previous)]
@@ -347,7 +350,7 @@ def test_reply_with_leaked_reasoning_falls_back_to_template(data):
     llm = FakeLLM(
         by_schema={
             IntentClassification: {"intent": "card_status", "language": "tr"},
-            ReplyDraft: {"reply": leaked},
+            ReplyDraft: {"uncovered": "", "reply": leaked},
         }
     )
     resp = _assistant(data, llm).handle(_req("kartlarım"))
@@ -383,3 +386,123 @@ def test_turkish_letters_override_the_model_language(data):
         ChatRequest(customer_id="cust_001", message="kartlarımın durumu ne", history=history)
     )
     assert "Kartlarınız" in resp.reply
+
+
+# --- Parts of a question the facts do not answer ----------------------------------------
+
+
+def test_reply_that_names_the_uncovered_part_is_used(data):
+    reply = "Kredi kartınız görünmüyor; yalnızca 1177 ile biten banka kartınız var."
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "card_status", "language": "tr"},
+            ReplyDraft: {"uncovered": "kartımın borcunu ödedim mi", "reply": reply},
+        }
+    )
+    resp = _assistant(data, llm).handle(
+        _req("geçen ay kartımın borcunu ödedim mi?", customer="cust_002")
+    )
+    assert resp.reply == reply
+    assert "reply_partial" in resp.warnings
+
+
+def test_template_fallback_says_the_answer_is_partial(data):
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "balance", "language": "tr"},
+            ReplyDraft: {"uncovered": "geçen ay", "reply": "Geçen ay 99999.99 TRY ödediniz."},
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("geçen ay ne kadar param vardı"))
+    assert resp.reply.startswith("Hesaplarınız:")
+    assert resp.reply.endswith(replies.text("partial_answer", "tr"))
+    assert {"reply_partial", "reply_ungrounded"} <= set(resp.warnings)
+
+
+def test_complete_answer_has_no_partial_warning(data):
+    reply = "Vadesiz hesabınızda 18450.75 TRY, birikim hesabınızda 72000.00 TRY var."
+    resp = _assistant(data, _writer({"uncovered": "  ", "reply": reply})).handle(
+        _req("param var mı")
+    )
+    assert "reply_partial" not in resp.warnings
+
+
+def test_repeated_faq_answer_says_there_is_no_more_detail(assistant):
+    hours = assistant.handle(_req("çalışma saatleri")).reply
+    history = [("user", "çalışma saatleri"), ("assistant", hours)]
+    resp = assistant.handle(_req("istanbul şube çalışma saatleri", history=history))
+    assert resp.reply == replies.text("no_more_detail", "tr")
+    assert "reply_repeated" in resp.warnings
+
+
+def test_different_faq_answer_is_not_a_repeat(assistant):
+    hours = assistant.handle(_req("çalışma saatleri")).reply
+    history = [("user", "çalışma saatleri"), ("assistant", hours)]
+    resp = assistant.handle(_req("swift ne kadar sürer", history=history))
+    assert "reply_repeated" not in resp.warnings
+
+
+def test_uncovered_part_must_come_from_the_message(data):
+    # Seen live: the model copied a prompt example into every answer.
+    reply = "Vadesiz hesabınızda 18450.75 TRY, birikim hesabınızda 72000.00 TRY var."
+    llm = _writer({"uncovered": "istanbul şube çalışma saatleri", "reply": reply})
+    resp = _assistant(data, llm).handle(_req("param var mı"))
+    assert "reply_partial" not in resp.warnings
+
+
+def test_quotes_message():
+    assert replies.quotes_message("geçen ay", "geçen ay kartımın borcunu ödedim mi?")
+    assert not replies.quotes_message("istanbul şube çalışma saatleri", "çalışma saatleri")
+    assert not replies.quotes_message("", "çalışma saatleri")
+
+
+def test_beyond_sources_ignores_turkish_suffixes():
+    faq = ["Dijital bankacılık 7/24 açıktır. Şube çalışma saatleri şubeye göre değişir."]
+    assert not replies.beyond_sources("çalışma saatleri", faq)
+    assert not replies.beyond_sources("şube saatleri mi", faq)
+    assert replies.beyond_sources("istanbul şube çalışma saatleri", faq)
+    assert replies.beyond_sources("kartımın borcunu", [{"kind": "debit", "last4": "1177"}])
+
+
+def test_fully_covered_question_is_not_partial(data):
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "general_faq", "language": "tr"},
+            ReplyDraft: {"uncovered": "çalışma saatleri", "reply": "Dijital bankacılık 7/24."},
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("çalışma saatleri"))
+    assert "reply_partial" not in resp.warnings
+
+
+def test_trace_keeps_the_rejected_reply_and_the_uncovered_part(data):
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "balance", "language": "tr"},
+            ReplyDraft: {"uncovered": "geçen ay", "reply": "Geçen ay 99999.99 TRY ödediniz."},
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("geçen ay ne kadar param vardı"))
+    assert resp.trace.rejected_reply == "Geçen ay 99999.99 TRY ödediniz."
+    assert resp.trace.reply_uncovered == "geçen ay"
+
+
+def test_accepted_reply_is_not_kept_as_rejected(data):
+    reply = "Vadesiz hesabınızda 18450.75 TRY, birikim hesabınızda 72000.00 TRY var."
+    resp = _assistant(data, _writer({"uncovered": "", "reply": reply})).handle(_req("param var mı"))
+    assert resp.trace.rejected_reply is None
+    assert resp.trace.reply_uncovered is None
+
+
+def test_partial_faq_reply_is_not_replaced_as_a_repeat(data):
+    previous = "İstanbul şube bilgisi elimde yok. En yakın şubeyi mobil uygulamada bulabilirsiniz."
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "general_faq", "language": "tr"},
+            ReplyDraft: {"uncovered": "istanbul", "reply": previous},
+        }
+    )
+    history = [("user", "istanbul şube"), ("assistant", previous)]
+    resp = _assistant(data, llm).handle(_req("istanbul şube çalışma saatleri", history=history))
+    assert resp.reply == previous
+    assert "reply_repeated" not in resp.warnings

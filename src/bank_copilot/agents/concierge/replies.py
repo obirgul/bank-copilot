@@ -82,6 +82,22 @@ TEXT: dict[str, dict[Language, str]] = {
             "yardımcı olabilirim."
         ),
     },
+    # A general answer that says nothing new after the customer asked for more detail.
+    "no_more_detail": {
+        "en": (
+            "I don't have more detailed information on this than in my previous answer. "
+            "For anything more specific, customer service can help."
+        ),
+        "tr": (
+            "Bu konuda bir önceki cevabımdakinden daha ayrıntılı bilgim yok. Daha özel bir "
+            "bilgi için müşteri hizmetleri yardımcı olabilir."
+        ),
+    },
+    # Added to the template when the reply writer found a part it could not answer.
+    "partial_answer": {
+        "en": "I can't answer every part of your question with the information I have.",
+        "tr": "Sorunuzun her kısmını elimdeki bilgilerle cevaplayamıyorum.",
+    },
     # General question, but no FAQ entry matched: say which topics are covered.
     "faq_topics": {
         "en": (
@@ -328,6 +344,35 @@ def detect_language(
         if turn.role == "user" and (guess := guess_language(turn.content)):
             return guess
     return preferred or "en"
+
+
+def quotes_message(part: str, message: str, threshold: float = 0.75) -> bool:
+    """True if `part` is (mostly) words of `message`.
+
+    The reply writer must copy the unanswered part from the customer's message; small
+    models otherwise fill it with an example from the prompt for every question.
+    """
+    words = re.findall(r"\w+", part.lower())
+    if not words:
+        return False
+    said = set(re.findall(r"\w+", message.lower()))
+    return sum(w in said for w in words) / len(words) >= threshold
+
+
+def beyond_sources(part: str, sources: Sequence[Any]) -> bool:
+    """True if `part` has a word that none of the facts mention.
+
+    Words match by a shared stem of at least 4 letters ("şube" ~ "şubeye"), so Turkish
+    suffixes do not count as new; words under 3 letters ("mi", "ne") are ignored. A model
+    may call the whole question unanswered although the facts talk about exactly that.
+    """
+    known = set(re.findall(r"\w+", " ".join(str(s) for s in sources).lower()))
+
+    def mentioned(word: str) -> bool:
+        stem = word[: max(4, len(word) - 3)]  # drop up to 3 letters of suffix
+        return any(k.startswith(stem) for k in known)
+
+    return any(not mentioned(w) for w in re.findall(r"\w+", part.lower()) if len(w) >= 3)
 
 
 def repeats(reply: str, history: Sequence[ChatTurn], threshold: float = 0.75) -> bool:

@@ -39,6 +39,8 @@ export interface Trace {
   total_ms: number;
   stages_ms: Record<string, number>;
   llm_calls: LLMCallTrace[];
+  reply_uncovered?: string | null;
+  rejected_reply?: string | null;
 }
 
 /** A state-changing action waiting for the customer's confirmation. */
