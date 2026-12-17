@@ -1,4 +1,11 @@
-import type { Conversation, Customer, Message, SendMessageResult } from "../types";
+import type {
+  Conversation,
+  Customer,
+  Feedback,
+  Message,
+  Rating,
+  SendMessageResult,
+} from "../types";
 
 /** An HTTP error from the API (status 0 means the request never got a response). */
 export class ApiError extends Error {
@@ -12,6 +19,13 @@ export class ApiError extends Error {
 }
 
 const BASE = "/api";
+
+function feedbackPath(conversationId: string, messageId: string): string {
+  return (
+    `/conversations/${encodeURIComponent(conversationId)}` +
+    `/messages/${encodeURIComponent(messageId)}/feedback`
+  );
+}
 
 async function request<T>(
   path: string,
@@ -86,6 +100,22 @@ export const api = {
     request<Message[]>(`/conversations/${encodeURIComponent(conversationId)}/messages`, {
       customerId,
     }),
+
+  setFeedback: (
+    customerId: string,
+    conversationId: string,
+    messageId: string,
+    rating: Rating,
+    comment?: string,
+  ) =>
+    request<Feedback>(feedbackPath(conversationId, messageId), {
+      method: "PUT",
+      body: { rating, comment: comment ?? null },
+      customerId,
+    }),
+
+  clearFeedback: (customerId: string, conversationId: string, messageId: string) =>
+    request<void>(feedbackPath(conversationId, messageId), { method: "DELETE", customerId }),
 
   sendMessage: (customerId: string, conversationId: string, message: string, confirm = false) =>
     request<SendMessageResult>(

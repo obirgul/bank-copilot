@@ -34,8 +34,17 @@ Intents:
   fees, domestic transfers (EFT/FAST/havale), international transfers (SWIFT), working
   hours, branches ("havale ne kadar sürer", "şubeler kaçta açılıyor"). A question about
   what YOU can do on such a topic is capabilities, not general_faq.
-- out_of_scope: anything else, including topics unrelated to banking and comments or
-  complaints about an earlier answer.
+- complaint: the customer says YOUR previous answer was wrong, unhelpful or
+  misunderstood, without saying what they want instead ("yanlış cevap verdin",
+  "anlamadın", "bu değil", "saçmaladın", "that's not what I asked", "wrong answer").
+  If they DO say what they want instead ("yanlış, 3 değil 5 işlem istedim", "no, I meant
+  my credit card"), classify the corrected request (transactions, freeze_card, ...).
+  A problem with a bank transaction, payment or charge ("hesabımda yanlış bir işlem
+  var", "param yanlış çekildi", "I was charged twice") is about banking, not about you:
+  never complaint (general_faq or out_of_scope).
+- thanks: thanks or praise for your help ("teşekkürler", "sağ ol", "süper, çok iyi",
+  "thanks, that helped"). A thank-you followed by a new request is that request.
+- out_of_scope: anything else, including topics unrelated to banking.
 
 Also return:
 - language: the language of the last message ("tr" or "en"). If it is too short to tell

@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from bank_copilot.llm.base import LLMError, T, Turn
+from bank_copilot.llm.trace import traced
 
 
 class FakeLLM:
@@ -16,6 +17,8 @@ class FakeLLM:
     A callable gets the user text; pass `by_schema={Schema: answer}` to answer each schema
     (e.g. intent classification and reply writing) differently.
     """
+
+    model = "fake"
 
     def __init__(self, answer: Callable[[str], Any] | Any = None, by_schema: dict | None = None):
         self._answer = answer
@@ -34,6 +37,9 @@ class FakeLLM:
         self.calls.append(
             {"system": system, "user": user, "schema": schema, "history": list(history)}
         )
+        return traced(self.model, schema.__name__, lambda _usage: self._answer_for(user, schema))
+
+    def _answer_for(self, user: str, schema: type[T]) -> T:
         answer = self._by_schema.get(schema, self._answer)
         value = answer(user) if callable(answer) else answer
         if isinstance(value, Exception):

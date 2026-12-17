@@ -116,7 +116,8 @@ still cannot reach data the agent is not allowed to see.
 - **Audit:** every tool call is appended to `audit.tool_calls` (call metadata only, never
   the data returned). Agents can insert, not read or change.
 - **Migrations:** Alembic, run as the schema owner. `0001` schema, `0002` roles, grants
-  and RLS, `0003` fictional sample data.
+  and RLS, `0003` fictional sample data, `0004` chat history, `0005`/`0006` Turkish FAQ,
+  `0007` reply feedback (thumbs up / down).
 
 ## Project layout
 
@@ -209,8 +210,22 @@ Sample customers: `cust_001` (two TRY accounts, debit + credit card) and `cust_0
 A small chat client in `frontend/` (Vite + React + TypeScript). Pick a demo customer (no
 passwords; names are never shown), chat in multiple conversations, confirm actions such as
 freezing a card, and open **Details** under any reply to see the intent, which agents
-handled it, warnings (e.g. `intent_llm_fallback`) and every tool call with its arguments
-and result.
+handled it, warnings (e.g. `intent_llm_fallback`), every tool call with its arguments
+and result, and the **trace**: model, where the intent came from (LLM, keyword rules, LLM
+failed, safety screening), time per stage (classify / account / reply) and every LLM call
+with its time and tokens. Rate any reply with 👍 / 👎 (a thumbs down asks for an optional
+note); ratings are stored in `conversation.message_feedback` and are the raw material
+for the evaluation set.
+
+The chat rates replies too. A complaint about an answer ("yanlış cevap verdin", "that's
+not what I asked") gets an apology, how the previous message was understood ("I took
+your last message as a question about your balance") and what the assistant can do; a
+second complaint in a row points to customer service. The complaint also rates the
+previous reply 👎 with the customer's words as the note (`source = chat`), and a
+thank-you rates it 👍; a rating given with the buttons is never overwritten. A
+correction ("3 değil 5 işlem istedim") is simply the corrected request, and a problem
+with a transaction ("hesabımda yanlış bir işlem var") is a banking issue, not a
+complaint: the code overrules a model that mixes the two.
 
 Requires Node.js 20.19+ (e.g. `brew install node`).
 

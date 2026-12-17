@@ -20,6 +20,9 @@ class Intent(StrEnum):
     CARD_STATUS = "card_status"
     FREEZE_CARD = "freeze_card"
     GENERAL_FAQ = "general_faq"
+    # About the assistant's previous answer: it was wrong / unhelpful, or thanks for it.
+    COMPLAINT = "complaint"
+    THANKS = "thanks"
     OUT_OF_SCOPE = "out_of_scope"
 
 
@@ -42,6 +45,8 @@ class ChatTurn(BaseModel):
 
     role: Literal["user", "assistant"]
     content: str = Field(..., max_length=4000)
+    # Assistant turns: the intent the reply answered (to say "I took that as ...").
+    intent: str | None = None
 
 
 class ChatRequest(BaseModel):
@@ -103,6 +108,31 @@ class ChatResponse(BaseModel):
     tool_calls: list[ToolCall] = Field(default_factory=list)
     needs_confirmation: bool = False
     warnings: list[str] = Field(default_factory=list)
+    trace: Trace | None = None
+
+
+class LLMCallTrace(BaseModel):
+    """One LLM call of a turn. `purpose` is the output schema (IntentClassification,
+    AgentStep, ReplyDraft); tokens are None when the server does not report them."""
+
+    purpose: str
+    model: str
+    ms: int
+    ok: bool
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    error: str | None = None
+
+
+class Trace(BaseModel):
+    """How a reply was produced: for the Details panel, debugging and evaluation."""
+
+    # llm | rules (no LLM configured) | rules_fallback (LLM failed) | safety (screened)
+    intent_source: Literal["llm", "rules", "rules_fallback", "safety"]
+    model: str | None = None
+    total_ms: int = 0
+    stages_ms: dict[str, int] = Field(default_factory=dict)  # classify, account, reply
+    llm_calls: list[LLMCallTrace] = Field(default_factory=list)
 
 
 # --- Chat history (HTTP contract of /api/*) -------------------------------------------------
@@ -123,6 +153,28 @@ class Conversation(BaseModel):
     updated_at: datetime
 
 
+Rating = Literal["up", "down"]
+
+
+class Feedback(BaseModel):
+    rating: Rating
+    comment: str | None = None
+    # button: the thumbs; chat: a complaint / thank-you message right after the reply.
+    source: Literal["button", "chat"] = "button"
+    updated_at: datetime
+
+
+class FeedbackSet(BaseModel):
+    rating: Rating
+    comment: str | None = Field(default=None, max_length=500, examples=["Wrong card."])
+
+    @field_validator("comment")
+    @classmethod
+    def _clean(cls, value: str | None) -> str | None:
+        text = (value or "").strip()
+        return text or None
+
+
 class Message(BaseModel):
     id: str
     conversation_id: str
@@ -132,6 +184,7 @@ class Message(BaseModel):
     # Assistant replies: tool_calls, warnings, needs_confirmation, handled_by.
     meta: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
+    feedback: Feedback | None = None  # assistant replies the customer rated
 
 
 class ConversationCreate(BaseModel):
@@ -162,3 +215,5 @@ class MessageExchange(BaseModel):
     user_message: Message
     assistant_message: Message
     response: ChatResponse
+    # An earlier reply this message rated through the chat (a complaint or a thank-you).
+    rated_message_id: str | None = None

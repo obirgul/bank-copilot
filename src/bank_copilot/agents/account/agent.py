@@ -68,6 +68,8 @@ CATEGORY_WORDS = {
     "transport": ("transport", "ulaşım"),
 }
 LIMIT_RE = re.compile(r"\b(?:last|son)\s+(\d{1,2})\b")
+# "3 değil 5 işlem istedim", "show 4 transactions": a number right before the noun.
+COUNT_RE = re.compile(r"\b(\d{1,2})\s+(?:işlem|hareket|transaction)")
 
 # The tool each intent needs; the loop's result is completed with it if missing.
 PRIMARY_TOOL = {
@@ -297,8 +299,9 @@ def _transaction_args(message: str) -> dict[str, Any]:
     """Rules path: "son 10", "last 3", "market harcamalarım" -> limit / category."""
     text = message.lower()
     args: dict[str, Any] = {"limit": DEFAULT_LIMIT}
-    if m := LIMIT_RE.search(text):
-        args["limit"] = max(1, min(int(m.group(1)), TRANSACTIONS_MAX))
+    counts = LIMIT_RE.findall(text) or COUNT_RE.findall(text)
+    if counts:  # the last number wins: "3 değil 5 işlem" -> 5
+        args["limit"] = max(1, min(int(counts[-1]), TRANSACTIONS_MAX))
     for category, words in CATEGORY_WORDS.items():
         if any(w in text for w in words):
             args["category"] = category

@@ -74,7 +74,8 @@ class ConversationStore(Protocol):
     Records are plain dicts with JSON-serialisable values:
     - customer:     {id, segment, preferred_language, status}  (never PII)
     - conversation: {id, customer_id, title, created_at, updated_at}
-    - message:      {id, conversation_id, role, content, intent, meta, created_at}
+    - message:      {id, conversation_id, role, content, intent, meta, created_at,
+                     feedback}  feedback = None | {rating, comment, source, updated_at}
     Ids are strings, timestamps timezone-aware datetimes. A conversation that does not
     exist and one that belongs to another customer look the same (None / False / []).
     """
@@ -111,6 +112,25 @@ class ConversationStore(Protocol):
         meta: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """Append a message and bump the conversation's updated_at. None if not found."""
+        ...
+
+    def set_feedback(
+        self,
+        customer_id: str,
+        conversation_id: str,
+        message_id: str,
+        rating: str,
+        comment: str | None = None,
+        source: str = "button",
+        keep_existing: bool = False,
+    ) -> dict[str, Any] | None:
+        """Rate an assistant reply ('up' / 'down'), replacing an earlier rating (or, with
+        `keep_existing`, leaving one that exists: then the existing one is returned).
+        None if the message is not an assistant reply of this customer's conversation."""
+        ...
+
+    def clear_feedback(self, customer_id: str, conversation_id: str, message_id: str) -> bool:
+        """Remove a rating. False if there was none (or the message is not found)."""
         ...
 
 

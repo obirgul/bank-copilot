@@ -162,3 +162,57 @@ def test_api_end_to_end_over_postgres(sql_data):
         listed = client.get("/api/conversations", headers=headers).json()
         assert listed[0]["title"] == "What is my balance?"
         assert client.get(url, headers={"X-Customer-Id": "cust_002"}).status_code == 404
+
+
+def test_feedback_roundtrip_and_cascade(store):
+    conv = store.create_conversation("cust_001", "Rated")
+    user = store.add_message("cust_001", conv["id"], "user", "balance?")
+    bot = store.add_message("cust_001", conv["id"], "assistant", "18450.75 TRY", "balance")
+    assert store.set_feedback("cust_001", conv["id"], user["id"], "up") is None  # user msg
+    assert store.set_feedback("cust_002", conv["id"], bot["id"], "up") is None  # not B's
+
+    first = store.set_feedback("cust_001", conv["id"], bot["id"], "down", "wrong")
+    second = store.set_feedback("cust_001", conv["id"], bot["id"], "up")
+    assert (first["rating"], second["rating"], second["comment"]) == ("down", "up", None)
+    assert second["updated_at"] >= first["updated_at"]
+    assert [m["feedback"] for m in store.list_messages("cust_001", conv["id"])][0] is None
+    assert store.list_messages("cust_001", conv["id"])[1]["feedback"]["rating"] == "up"
+
+    kept = store.set_feedback(
+        "cust_001", conv["id"], bot["id"], "down", "from chat", source="chat", keep_existing=True
+    )
+    assert (kept["rating"], kept["source"]) == ("up", "button")  # the buttons win
+    assert store.clear_feedback("cust_001", conv["id"], bot["id"]) is True
+    chat = store.set_feedback(
+        "cust_001", conv["id"], bot["id"], "down", "wrong", source="chat", keep_existing=True
+    )
+    assert (chat["rating"], chat["source"], chat["comment"]) == ("down", "chat", "wrong")
+    assert store.clear_feedback("cust_001", conv["id"], bot["id"]) is True
+    assert store.clear_feedback("cust_001", conv["id"], bot["id"]) is False
+    store.set_feedback("cust_001", conv["id"], bot["id"], "down")
+    assert store.delete_conversation("cust_001", conv["id"]) is True  # feedback cascades
+
+
+def test_feedback_cannot_point_at_another_customers_message(db, store):
+    b = store.create_conversation("cust_002", "B")
+    msg = store.add_message("cust_002", b["id"], "assistant", "hi", "greeting")
+    # Own customer_id (passes RLS) but B's message id: the composite FK refuses it.
+    with pytest.raises(DBAPIError, match="foreign key"):
+        with AgentSessions(db).open(AgentRole.CONVERSATION, "cust_001") as s:
+            s.execute(
+                text(
+                    "INSERT INTO conversation.message_feedback (message_id, customer_id, rating) "
+                    "VALUES (CAST(:m AS uuid), 'cust_001', 'up')"
+                ),
+                {"m": msg["id"]},
+            )
+
+
+def test_rls_isolates_feedback(db, store):
+    conv = store.create_conversation("cust_001", "A")
+    bot = store.add_message("cust_001", conv["id"], "assistant", "hi", "greeting")
+    store.set_feedback("cust_001", conv["id"], bot["id"], "up")
+    with AgentSessions(db).open(AgentRole.CONVERSATION, "cust_002") as s:
+        assert _ids(s, "SELECT message_id FROM conversation.message_feedback") == set()
+    with AgentSessions(db).open(AgentRole.CONVERSATION, "cust_001") as s:
+        assert _ids(s, "SELECT message_id FROM conversation.message_feedback") == {bot["id"]}

@@ -16,6 +16,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from bank_copilot.llm.base import LLMError, T, Turn, build_messages
+from bank_copilot.llm.trace import Usage, traced
 
 
 class OpenAICompatibleLLM:
@@ -58,6 +59,21 @@ class OpenAICompatibleLLM:
         history: Sequence[Turn] = (),
         max_tokens: int | None = None,
     ) -> T:
+        return traced(
+            self.model,
+            schema.__name__,
+            lambda usage: self._call(system, user, schema, history, max_tokens, usage),
+        )
+
+    def _call(
+        self,
+        system: str,
+        user: str,
+        schema: type[T],
+        history: Sequence[Turn],
+        max_tokens: int | None,
+        usage: Usage,
+    ) -> T:
         try:
             response = self.client.chat.completions.create(
                 model=self.model,
@@ -77,6 +93,9 @@ class OpenAICompatibleLLM:
         except Exception as exc:  # connection refused, timeout, model not loaded...
             raise LLMError(f"LLM call failed: {type(exc).__name__}: {exc}") from exc
 
+        if (u := getattr(response, "usage", None)) is not None:
+            usage.input_tokens = getattr(u, "prompt_tokens", None)
+            usage.output_tokens = getattr(u, "completion_tokens", None)
         choice = response.choices[0] if response.choices else None
         content = choice.message.content if choice else None
         if not content and choice is not None:

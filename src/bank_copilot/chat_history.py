@@ -15,7 +15,7 @@ from typing import Any
 from bank_copilot.agents import ConciergeAgent
 from bank_copilot.agents.concierge import rules
 from bank_copilot.repositories import ConversationStore
-from bank_copilot.schemas import ChatRequest, ChatResponse, ChatTurn
+from bank_copilot.schemas import ChatRequest, ChatResponse, ChatTurn, Intent
 
 DEFAULT_TITLE = "New chat"
 TITLE_MAX_CHARS = 60
@@ -25,7 +25,14 @@ REDACTED = "[message withheld: it contained sensitive data]"
 
 def history_for(messages: list[dict[str, Any]], limit: int = HISTORY_TURNS) -> list[ChatTurn]:
     """The last `limit` stored messages as assistant context, oldest first."""
-    return [ChatTurn(role=m["role"], content=m["content"][:4000]) for m in messages[-limit:]]
+    return [
+        ChatTurn(
+            role=m["role"],
+            content=m["content"][:4000],
+            intent=m.get("intent") if m["role"] == "assistant" else None,
+        )
+        for m in messages[-limit:]
+    ]
 
 
 def title_from_message(message: str, limit: int = TITLE_MAX_CHARS) -> str:
@@ -40,6 +47,8 @@ class Exchange:
     user_message: dict[str, Any]
     assistant_message: dict[str, Any]
     response: ChatResponse
+    # An earlier reply this message rated (a complaint / thank-you about it), if any.
+    rated_message_id: str | None = None
 
 
 class ConversationNotFound(LookupError):
@@ -57,7 +66,8 @@ def send_message(
     conversation = store.get_conversation(customer_id, conversation_id)
     if conversation is None:
         raise ConversationNotFound(conversation_id)
-    history = history_for(store.list_messages(customer_id, conversation_id))
+    stored_messages = store.list_messages(customer_id, conversation_id)
+    history = history_for(stored_messages)
 
     sensitive = bool(rules.safety_warnings(message))
     stored = REDACTED if sensitive else message
@@ -79,11 +89,46 @@ def send_message(
         )
     )
     meta = response.model_dump(
-        mode="json", include={"tool_calls", "warnings", "needs_confirmation", "handled_by"}
+        mode="json",
+        include={"tool_calls", "warnings", "needs_confirmation", "handled_by", "trace"},
     )
     assistant_msg = store.add_message(
         customer_id, conversation_id, "assistant", response.reply, str(response.intent), meta
     )
     if assistant_msg is None:
         raise ConversationNotFound(conversation_id)
-    return Exchange(user_msg, assistant_msg, response)
+    rated = _rate_previous_reply(
+        store, customer_id, conversation_id, stored_messages, response, stored
+    )
+    return Exchange(user_msg, assistant_msg, response, rated)
+
+
+# A complaint or a thank-you right after a reply is feedback on that reply.
+CHAT_RATINGS = {Intent.COMPLAINT: "down", Intent.THANKS: "up"}
+
+
+def _rate_previous_reply(
+    store: ConversationStore,
+    customer_id: str,
+    conversation_id: str,
+    messages: list[dict[str, Any]],
+    response: ChatResponse,
+    message: str,
+) -> str | None:
+    """Rate the reply the customer is reacting to (source 'chat'), unless they already
+    rated it with the buttons. The complaint text is the comment: what went wrong, in the
+    customer's words. Returns the rated message id, if any."""
+    rating = CHAT_RATINGS.get(response.intent)
+    previous = messages[-1] if messages else None
+    if rating is None or previous is None or previous["role"] != "assistant":
+        return None
+    feedback = store.set_feedback(
+        customer_id,
+        conversation_id,
+        previous["id"],
+        rating,
+        comment=message[:500] if rating == "down" else None,
+        source="chat",
+        keep_existing=True,
+    )
+    return previous["id"] if feedback is not None else None

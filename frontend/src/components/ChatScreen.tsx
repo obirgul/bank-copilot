@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api/client";
-import type { Conversation, Message } from "../types";
+import type { Conversation, Message, Rating } from "../types";
 import Composer from "./Composer";
 import ErrorBanner from "./ErrorBanner";
 import MessageBubble from "./MessageBubble";
@@ -125,6 +125,21 @@ export default function ChatScreen({ customerId, onSwitchCustomer, onUnauthorize
     void refreshConversations();
   }
 
+  /** Thumbs up / down on a reply (null clears it); updates that message in place. */
+  async function rateMessage(message: Message, rating: Rating | null, comment?: string) {
+    const conversationId = message.conversation_id;
+    try {
+      const feedback =
+        rating === null
+          ? null
+          : await api.setFeedback(customerId, conversationId, message.id, rating, comment);
+      if (rating === null) await api.clearFeedback(customerId, conversationId, message.id);
+      setMessages((prev) => prev.map((m) => (m.id === message.id ? { ...m, feedback } : m)));
+    } catch (e) {
+      handleError(e);
+    }
+  }
+
   async function deleteConversation(conversation: Conversation) {
     if (!window.confirm(`Delete "${conversation.title}"?`)) return;
     try {
@@ -169,6 +184,11 @@ export default function ChatScreen({ customerId, onSwitchCustomer, onUnauthorize
           result.user_message,
           result.assistant_message,
         ]);
+        // A complaint / thank-you rated the previous reply: show that rating.
+        if (result.rated_message_id) {
+          const loaded = await api.listMessages(customerId, conversationId);
+          if (activeRef.current === conversationId) setMessages(loaded);
+        }
       }
       // The backend renames "New chat" after the first message and bumps updated_at.
       void refreshConversations();
@@ -256,6 +276,7 @@ export default function ChatScreen({ customerId, onSwitchCustomer, onUnauthorize
               canConfirm={i === lastIndex}
               confirmDisabled={sending}
               onConfirm={() => confirmAt(i)}
+              onRate={(rating, comment) => rateMessage(m, rating, comment)}
             />
           ))}
           {sending && (

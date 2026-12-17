@@ -7,6 +7,7 @@ import pytest
 from bank_copilot.agents.concierge.prompts import IntentClassification, ReplyDraft
 from bank_copilot.config import Settings
 from bank_copilot.llm import AnthropicLLM, FakeLLM, LLMError, OpenAICompatibleLLM, build_llm
+from bank_copilot.llm.trace import record_llm_calls
 from bank_copilot.orchestrator import build_assistant
 from bank_copilot.schemas import ChatRequest, Intent
 
@@ -89,6 +90,7 @@ def _stub_client(**response):
         return SimpleNamespace(
             stop_reason=response.get("stop_reason", "end_turn"),
             parsed_output=response.get("parsed"),
+            usage=SimpleNamespace(input_tokens=11, output_tokens=7),
         )
 
     client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(parse=parse)))
@@ -142,7 +144,9 @@ def _openai_stub(
                 )
             ]
         )
-        return SimpleNamespace(choices=choices)
+        return SimpleNamespace(
+            choices=choices, usage=SimpleNamespace(prompt_tokens=21, completion_tokens=9)
+        )
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     return client, calls
@@ -210,3 +214,21 @@ def test_local_model_end_to_end_with_fallback(data):
     )
     assert resp.intent is Intent.BALANCE
     assert "intent_llm_fallback" in resp.warnings
+
+
+def test_clients_report_model_time_and_tokens():
+    anthropic_client, _ = _stub_client(parsed=IntentClassification(intent=Intent.BALANCE))
+    openai_client, _ = _openai_stub(content="not json")  # rejected, tokens still counted
+    with record_llm_calls() as calls:
+        AnthropicLLM(model="claude-x", client=anthropic_client).structured(
+            system="s", user="u", schema=IntentClassification
+        )
+        with pytest.raises(LLMError):
+            OpenAICompatibleLLM(
+                model="qwen", base_url="http://x/v1", client=openai_client
+            ).structured(system="s", user="u", schema=IntentClassification)
+    assert [(c.model, c.ok, c.input_tokens, c.output_tokens) for c in calls] == [
+        ("claude-x", True, 11, 7),
+        ("qwen", False, 21, 9),
+    ]
+    assert calls[1].error.startswith("LLM output does not match")

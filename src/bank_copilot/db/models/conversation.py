@@ -52,6 +52,8 @@ class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
         CheckConstraint("role IN ('user', 'assistant')", name="role"),
+        # Target of the feedback's composite foreign key.
+        UniqueConstraint("id", "customer_id", name="uq_messages_id_customer_id"),
         ForeignKeyConstraint(
             ["conversation_id", "customer_id"],
             [
@@ -73,3 +75,30 @@ class Message(Base):
     # tool_calls, warnings, needs_confirmation, handled_by of an assistant reply.
     meta: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MessageFeedback(Base):
+    """A customer's thumbs up / down on an assistant reply (one per message)."""
+
+    __tablename__ = "message_feedback"
+    __table_args__ = (
+        CheckConstraint("rating IN ('up', 'down')", name="rating"),
+        CheckConstraint("char_length(comment) <= 500", name="comment_length"),
+        CheckConstraint("source IN ('button', 'chat')", name="source"),
+        ForeignKeyConstraint(
+            ["message_id", "customer_id"],
+            [f"{Schema.CONVERSATION}.messages.id", f"{Schema.CONVERSATION}.messages.customer_id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_message_feedback_rating_updated_at", "rating", text("updated_at DESC")),
+        {"schema": Schema.CONVERSATION},
+    )
+
+    message_id: Mapped[UUID] = mapped_column(primary_key=True)
+    customer_id: Mapped[str] = mapped_column(String(32))
+    rating: Mapped[str] = mapped_column(String(4))
+    comment: Mapped[str | None] = mapped_column(Text)
+    # button (thumbs) | chat (a complaint / thank-you message about this reply)
+    source: Mapped[str] = mapped_column(String(10), server_default="button")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

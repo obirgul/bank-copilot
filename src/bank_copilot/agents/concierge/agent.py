@@ -27,6 +27,10 @@ from __future__ import annotations
 
 import logging
 import re
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
 
 from bank_copilot.agents.account import NAME as ACCOUNT_NAME
 from bank_copilot.agents.account import AccountAgent
@@ -39,6 +43,7 @@ from bank_copilot.agents.concierge.prompts import (
     ReplyDraft,
 )
 from bank_copilot.llm import LLMClient, LLMError
+from bank_copilot.llm.trace import record_llm_calls
 from bank_copilot.repositories import DataAccess
 from bank_copilot.schemas import (
     ACCOUNT_INTENTS,
@@ -48,6 +53,8 @@ from bank_copilot.schemas import (
     ChatTurn,
     Intent,
     Language,
+    LLMCallTrace,
+    Trace,
 )
 
 NAME = "concierge"
@@ -73,8 +80,24 @@ class ConciergeAgent:
         self.llm = llm
 
     def handle(self, request: ChatRequest) -> ChatResponse:
+        """One chat turn, with a trace of how the reply was produced."""
+        turn = _Turn()
+        start = time.perf_counter()
+        with record_llm_calls() as calls:
+            response = self._handle(request, turn)
+        response.trace = Trace(
+            intent_source=turn.intent_source,
+            model=next((c.model for c in calls), None),
+            total_ms=_ms(start),
+            stages_ms=turn.stages_ms,
+            llm_calls=[LLMCallTrace(**asdict(c)) for c in calls],
+        )
+        return response
+
+    def _handle(self, request: ChatRequest, turn: _Turn) -> ChatResponse:
         warnings = rules.safety_warnings(request.message)
         if warnings:
+            turn.intent_source = "safety"
             # Never sent to the LLM, not even for wording.
             language = replies.detect_language(
                 request.message, request.history, request.preferred_language
@@ -86,10 +109,15 @@ class ConciergeAgent:
                 warnings=warnings,
             )
 
-        classification, warnings = self.detect_intent(
-            request.message, request.history, request.preferred_language
-        )
+        with turn.stage("classify"):
+            classification, warnings = self.detect_intent(
+                request.message, request.history, request.preferred_language
+            )
         intent, language = classification.intent, classification.language
+        if self.llm is None:
+            turn.intent_source = "rules"
+        elif "intent_llm_fallback" in warnings:
+            turn.intent_source = "rules_fallback"
 
         if intent in ACCOUNT_INTENTS:
             task = AccountTask(
@@ -99,7 +127,8 @@ class ConciergeAgent:
                 confirm=request.confirm,
                 card_last4=self._card_hint(classification.card_last4, request),
             )
-            result = self.account_agent.run(task)
+            with turn.stage("account"):
+                result = self.account_agent.run(task)
             draft = replies.account_reply(result, language)
             facts = [result.summary, *(c.result for c in result.tool_calls)]
             response = ChatResponse(
@@ -111,7 +140,7 @@ class ConciergeAgent:
                 warnings=[*warnings, *result.warnings],
             )
         else:
-            draft = self._answer_directly(intent, request.message, language)
+            draft = self._answer_directly(intent, request.message, language, request.history)
             facts = []
             response = ChatResponse(
                 reply=draft, intent=intent, handled_by=[NAME], warnings=warnings
@@ -121,9 +150,10 @@ class ConciergeAgent:
 
         # If classification already fell back, the model is likely down: keep the template.
         if self.llm is not None and "intent_llm_fallback" not in warnings:
-            response.reply = self.write_reply(
-                request, language, draft, [draft, *facts], response.warnings, kind
-            )
+            with turn.stage("reply"):
+                response.reply = self.write_reply(
+                    request, language, draft, [draft, *facts], response.warnings, kind
+                )
             # Small models repeat themselves on "what else?": answer that honestly instead.
             if intent is Intent.CAPABILITIES and replies.repeats(response.reply, request.history):
                 response.reply = replies.text("capabilities_no_more", language)
@@ -149,7 +179,7 @@ class ConciergeAgent:
                     system=system,
                     user=message,
                     schema=IntentClassification,
-                    history=[t.model_dump() for t in history],
+                    history=_turns(history),
                     max_tokens=CLASSIFY_MAX_TOKENS,
                 )
                 if replies.guess_language(message) is None:
@@ -159,6 +189,11 @@ class ConciergeAgent:
                 elif any(ch in replies.TR_CHARS for ch in message):
                     # Turkish letters settle it; a model can follow an earlier English turn.
                     result.language = "tr"
+                if result.intent is Intent.COMPLAINT and rules.looks_like_dispute(message):
+                    # A wrong transaction is not a complaint about the answer: it must not
+                    # rate the previous reply down (seen live with a 9B model).
+                    result.intent = Intent.OUT_OF_SCOPE
+                    return result, ["complaint_was_banking_issue"]
                 return result, []
             except LLMError as exc:
                 log.warning("LLM intent classification failed, using keyword router: %s", exc)
@@ -199,7 +234,7 @@ class ConciergeAgent:
                 system=REPLY_SYSTEM_PROMPT.format(language=LANGUAGE_NAMES[language]),
                 user=user,
                 schema=ReplyDraft,
-                history=[t.model_dump() for t in request.history],
+                history=_turns(request.history),
                 max_tokens=REPLY_MAX_TOKENS,
             )
         except LLMError as exc:
@@ -221,7 +256,13 @@ class ConciergeAgent:
             return draft
         return reply
 
-    def _answer_directly(self, intent: Intent, message: str, language: Language) -> str:
+    def _answer_directly(
+        self, intent: Intent, message: str, language: Language, history: list[ChatTurn]
+    ) -> str:
+        if intent is Intent.COMPLAINT:
+            return replies.complaint_reply(history, language)
+        if intent is Intent.THANKS:
+            return replies.text("thanks", language)
         if intent is Intent.GREETING:
             return replies.text("greeting", language)
         if intent is Intent.CAPABILITIES:
@@ -245,3 +286,28 @@ class ConciergeAgent:
         if best is None:
             return replies.text("faq_topics", language)
         return translated.get(best.topic, best.answer)
+
+
+@dataclass
+class _Turn:
+    """What `handle` learns about one turn while it runs (for the trace)."""
+
+    intent_source: str = "llm"
+    stages_ms: dict[str, int] = field(default_factory=dict)
+
+    @contextmanager
+    def stage(self, name: str) -> Iterator[None]:
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.stages_ms[name] = _ms(start)
+
+
+def _ms(start: float) -> int:
+    return round((time.perf_counter() - start) * 1000)
+
+
+def _turns(history: list[ChatTurn]) -> list[dict[str, str]]:
+    """History for the LLM: what was said, not our own bookkeeping (intents)."""
+    return [t.model_dump(include={"role", "content"}) for t in history]

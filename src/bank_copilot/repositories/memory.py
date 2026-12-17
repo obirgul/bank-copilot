@@ -91,6 +91,7 @@ class MemoryConversationStore:
         self._data = data
         self._conversations: dict[str, dict[str, Any]] = {}
         self._messages: dict[str, list[dict[str, Any]]] = {}
+        self._feedback: dict[str, dict[str, Any]] = {}  # by message id
         self._lock = threading.Lock()
         self._last_ts = datetime.min.replace(tzinfo=UTC)
 
@@ -155,14 +156,18 @@ class MemoryConversationStore:
             if self._owned(customer_id, conversation_id) is None:
                 return False
             del self._conversations[conversation_id]
-            del self._messages[conversation_id]
+            for msg in self._messages.pop(conversation_id):
+                self._feedback.pop(msg["id"], None)
             return True
 
     def list_messages(self, customer_id: str, conversation_id: str) -> list[dict[str, Any]]:
         with self._lock:
             if self._owned(customer_id, conversation_id) is None:
                 return []
-            return [copy.deepcopy(m) for m in self._messages[conversation_id]]
+            return [
+                {**copy.deepcopy(m), "feedback": copy.deepcopy(self._feedback.get(m["id"]))}
+                for m in self._messages[conversation_id]
+            ]
 
     def add_message(
         self,
@@ -190,7 +195,51 @@ class MemoryConversationStore:
             }
             self._messages[conversation_id].append(msg)
             conv["updated_at"] = msg["created_at"]
-            return copy.deepcopy(msg)
+            return {**copy.deepcopy(msg), "feedback": None}
+
+    def _assistant_message(self, customer_id: str, conversation_id: str, message_id: str):
+        if self._owned(customer_id, conversation_id) is None:
+            return None
+        return next(
+            (
+                m
+                for m in self._messages[conversation_id]
+                if m["id"] == message_id and m["role"] == "assistant"
+            ),
+            None,
+        )
+
+    def set_feedback(
+        self,
+        customer_id: str,
+        conversation_id: str,
+        message_id: str,
+        rating: str,
+        comment: str | None = None,
+        source: str = "button",
+        keep_existing: bool = False,
+    ) -> dict[str, Any] | None:
+        if rating not in ("up", "down") or source not in ("button", "chat"):
+            raise ValueError(f"invalid feedback: {rating!r} / {source!r}")
+        with self._lock:
+            if self._assistant_message(customer_id, conversation_id, message_id) is None:
+                return None
+            if keep_existing and message_id in self._feedback:
+                return dict(self._feedback[message_id])
+            feedback = {
+                "rating": rating,
+                "comment": comment,
+                "source": source,
+                "updated_at": self._now(),
+            }
+            self._feedback[message_id] = feedback
+            return dict(feedback)
+
+    def clear_feedback(self, customer_id: str, conversation_id: str, message_id: str) -> bool:
+        with self._lock:
+            if self._assistant_message(customer_id, conversation_id, message_id) is None:
+                return False
+            return self._feedback.pop(message_id, None) is not None
 
 
 class MemoryDataAccess:

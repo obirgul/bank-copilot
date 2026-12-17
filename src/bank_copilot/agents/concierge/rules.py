@@ -57,6 +57,45 @@ INTENT_KEYWORDS: list[tuple[Intent, tuple[str, ...]]] = [
             "çalışma saat",
         ),
     ),
+    # About the assistant's previous answer. After every banking intent, so "yanlış bir
+    # işlem var" (a banking problem) is never taken as a complaint about the assistant.
+    (
+        Intent.COMPLAINT,
+        (
+            "yanlış",
+            "hatalı",
+            "anlamadın",
+            "anlamıyorsun",
+            "saçma",
+            "bu değil",
+            "alakasız",
+            "işe yaramadı",
+            "wrong",
+            "not what i asked",
+            "didn't understand",
+            "did not understand",
+            "doesn't make sense",
+            "makes no sense",
+            "useless",
+            "not helpful",
+        ),
+    ),
+    (
+        Intent.THANKS,
+        (
+            "teşekkür",
+            "sağol",
+            "sağ ol",
+            "eyvallah",
+            "süper",
+            "harika",
+            "thank",
+            "thx",
+            "great",
+            "perfect",
+            "awesome",
+        ),
+    ),
     (
         Intent.GREETING,
         (
@@ -70,6 +109,20 @@ INTENT_KEYWORDS: list[tuple[Intent, tuple[str, ...]]] = [
         ),
     ),
 ]
+
+# "Yanlış" next to money words is a banking problem (a wrong charge), not a complaint
+# about the assistant: the offline router does not try to answer it.
+DISPUTE_WORDS = ("para", "çekil", "ödeme", "tutar", "money", "charge", "payment", "amount")
+# Words that make a "wrong ..." message about the bank's data rather than the assistant.
+BANKING_WORDS = (*DISPUTE_WORDS, "işlem", "harcama", "hareket", "transaction")
+
+
+def looks_like_dispute(message: str) -> bool:
+    """A problem with the customer's money or transactions ("hesabımda yanlış bir işlem
+    var"), not a complaint about an answer. Used to overrule a model that mixes the two."""
+    text = message.lower()
+    return any(matches(w, text) for w in BANKING_WORDS)
+
 
 # Very small guardrail: customers must never share full card numbers, PINs or passwords.
 CARD_NUMBER_RE = re.compile(r"\b(?:\d[ -]?){13,19}\b")
@@ -88,6 +141,8 @@ def classify(message: str) -> Intent:
     text = message.lower()
     for intent, keywords in INTENT_KEYWORDS:
         if any(matches(k, text) for k in keywords):
+            if intent is Intent.COMPLAINT and any(matches(w, text) for w in DISPUTE_WORDS):
+                return Intent.OUT_OF_SCOPE
             return intent
     return Intent.OUT_OF_SCOPE
 

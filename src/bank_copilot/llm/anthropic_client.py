@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from bank_copilot.llm.base import LLMError, T, Turn, build_messages
+from bank_copilot.llm.trace import Usage, traced
 
 
 class AnthropicLLM:
@@ -38,6 +39,21 @@ class AnthropicLLM:
         history: Sequence[Turn] = (),
         max_tokens: int | None = None,
     ) -> T:
+        return traced(
+            self.model,
+            schema.__name__,
+            lambda usage: self._call(system, user, schema, history, max_tokens, usage),
+        )
+
+    def _call(
+        self,
+        system: str,
+        user: str,
+        schema: type[T],
+        history: Sequence[Turn],
+        max_tokens: int | None,
+        usage: Usage,
+    ) -> T:
         try:
             response = self.client.beta.messages.parse(
                 model=self.model,
@@ -53,6 +69,9 @@ class AnthropicLLM:
         except Exception as exc:  # network, auth, rate limit, validation...
             raise LLMError(f"LLM call failed: {type(exc).__name__}: {exc}") from exc
 
+        if (u := getattr(response, "usage", None)) is not None:
+            usage.input_tokens = getattr(u, "input_tokens", None)
+            usage.output_tokens = getattr(u, "output_tokens", None)
         if response.stop_reason == "refusal":
             raise LLMError("LLM declined the request")
         parsed = response.parsed_output

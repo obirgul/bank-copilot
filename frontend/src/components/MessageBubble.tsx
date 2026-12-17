@@ -1,5 +1,6 @@
 import { clockTime } from "../format";
-import type { Message } from "../types";
+import type { Message, Rating } from "../types";
+import FeedbackBar from "./FeedbackBar";
 import MessageDetails from "./MessageDetails";
 
 interface Props {
@@ -8,9 +9,16 @@ interface Props {
   canConfirm: boolean;
   confirmDisabled: boolean;
   onConfirm: () => void;
+  onRate: (rating: Rating | null, comment?: string) => Promise<void>;
 }
 
-export default function MessageBubble({ message, canConfirm, confirmDisabled, onConfirm }: Props) {
+export default function MessageBubble({
+  message,
+  canConfirm,
+  confirmDisabled,
+  onConfirm,
+  onRate,
+}: Props) {
   const isUser = message.role === "user";
   return (
     <div className={`message ${message.role}`}>
@@ -31,6 +39,9 @@ export default function MessageBubble({ message, canConfirm, confirmDisabled, on
             <span className="muted small">Confirmation was requested here.</span>
           )}
         </div>
+      )}
+      {!isUser && (
+        <FeedbackBar feedback={message.feedback} disabled={confirmDisabled} onRate={onRate} />
       )}
       {!isUser && <MessageDetails message={message} />}
     </div>

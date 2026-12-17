@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from sqlalchemy import Engine, delete, func, insert, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from bank_copilot.db import AgentRole, AgentSessions
@@ -23,6 +24,7 @@ from bank_copilot.db.models import (
     Customer,
     FaqEntry,
     Message,
+    MessageFeedback,
     Transaction,
 )
 from bank_copilot.repositories.base import AccountScope, ToolCallRecord
@@ -159,11 +161,27 @@ _MESSAGE_COLS = (
 )
 
 
+_FEEDBACK_COLS = (
+    MessageFeedback.rating,
+    MessageFeedback.comment,
+    MessageFeedback.source,
+    MessageFeedback.updated_at,
+)
+
+
 def _record(row) -> dict[str, Any]:
     out = row._asdict()
     for key in ("id", "conversation_id"):
         if key in out:
             out[key] = str(out[key])
+    return out
+
+
+def _message_record(row) -> dict[str, Any]:
+    """A message row joined with its (optional) feedback columns."""
+    out = _record(row)
+    feedback = {c.key: out.pop(c.key) for c in _FEEDBACK_COLS}
+    out["feedback"] = feedback if feedback["rating"] else None
     return out
 
 
@@ -254,12 +272,13 @@ class SqlConversationStore:
         if conv_id is None:
             return []
         stmt = (
-            select(*_MESSAGE_COLS)
+            select(*_MESSAGE_COLS, *_FEEDBACK_COLS)
+            .outerjoin(MessageFeedback, MessageFeedback.message_id == Message.id)
             .where(Message.conversation_id == conv_id, Message.customer_id == customer_id)
             .order_by(Message.created_at, Message.id)
         )
         with self._open(customer_id) as s:
-            return [_record(r) for r in s.execute(stmt)]
+            return [_message_record(r) for r in s.execute(stmt)]
 
     def add_message(
         self,
@@ -298,7 +317,76 @@ class SqlConversationStore:
         with self._open(customer_id) as s:
             if s.execute(bump).first() is None:
                 return None  # not found or another customer's conversation
-            return _record(s.execute(stmt).one())
+            return {**_record(s.execute(stmt).one()), "feedback": None}
+
+    @staticmethod
+    def _assistant_message_id(s, customer_id: str, conversation_id: str, message_id: str):
+        conv_id, msg_id = _uuid(conversation_id), _uuid(message_id)
+        if conv_id is None or msg_id is None:
+            return None
+        return s.scalar(
+            select(Message.id).where(
+                Message.id == msg_id,
+                Message.conversation_id == conv_id,
+                Message.customer_id == customer_id,
+                Message.role == "assistant",
+            )
+        )
+
+    def set_feedback(
+        self,
+        customer_id: str,
+        conversation_id: str,
+        message_id: str,
+        rating: str,
+        comment: str | None = None,
+        source: str = "button",
+        keep_existing: bool = False,
+    ) -> dict[str, Any] | None:
+        if rating not in ("up", "down") or source not in ("button", "chat"):
+            raise ValueError(f"invalid feedback: {rating!r} / {source!r}")
+        with self._open(customer_id) as s:
+            msg_id = self._assistant_message_id(s, customer_id, conversation_id, message_id)
+            if msg_id is None:
+                return None
+            if keep_existing:
+                existing = s.execute(
+                    select(*_FEEDBACK_COLS).where(MessageFeedback.message_id == msg_id)
+                ).first()
+                if existing is not None:
+                    return existing._asdict()
+            stmt = pg_insert(MessageFeedback).values(
+                message_id=msg_id,
+                customer_id=customer_id,
+                rating=rating,
+                comment=comment,
+                source=source,
+            )
+            stmt = stmt.on_conflict_do_update(
+                index_elements=[MessageFeedback.message_id],
+                set_={
+                    "rating": rating,
+                    "comment": comment,
+                    "source": source,
+                    "updated_at": func.now(),
+                },
+            ).returning(*_FEEDBACK_COLS)
+            return s.execute(stmt).one()._asdict()
+
+    def clear_feedback(self, customer_id: str, conversation_id: str, message_id: str) -> bool:
+        with self._open(customer_id) as s:
+            msg_id = self._assistant_message_id(s, customer_id, conversation_id, message_id)
+            if msg_id is None:
+                return False
+            stmt = (
+                delete(MessageFeedback)
+                .where(
+                    MessageFeedback.message_id == msg_id,
+                    MessageFeedback.customer_id == customer_id,
+                )
+                .returning(MessageFeedback.message_id)
+            )
+            return s.execute(stmt).first() is not None
 
 
 class SqlDataAccess:

@@ -108,6 +108,51 @@ TEXT: dict[str, dict[Language, str]] = {
             "genel bankacılık sorularıyla ilgili yardımcı olabilirim."
         ),
     },
+    # The customer says the previous answer was wrong: apologise, say how it was understood
+    # ({understood}, may be empty), ask what they meant, offer what can be done.
+    "complaint": {
+        "en": (
+            "Sorry, that answer didn't help. {understood}Could you tell me a bit more about "
+            "what you need? For example, I can:\n"
+            "- show your account balances\n"
+            "- list your recent transactions, also by category (e.g. groceries)\n"
+            "- sum up your spending by category\n"
+            "- show your cards, or freeze one\n"
+            "- answer general questions on fees, transfers and branches"
+        ),
+        "tr": (
+            "Üzgünüm, bu cevap işinize yaramadı. {understood}Ne istediğinizi biraz daha "
+            "açar mısınız? Örneğin şunları yapabilirim:\n"
+            "- hesap bakiyelerinizi göstermek\n"
+            "- son işlemlerinizi, isterseniz kategoriye göre (ör. market) listelemek\n"
+            "- harcamalarınızı kategorilere göre özetlemek\n"
+            "- kartlarınızı göstermek ya da birini dondurmak\n"
+            "- ücretler, havaleler ve şubelerle ilgili genel soruları yanıtlamak"
+        ),
+    },
+    "complaint_understood": {
+        "en": "I took your last message as {what}. ",
+        "tr": "Son mesajınızı {what} olarak anladım. ",
+    },
+    # A second complaint in a row: asking again would go in circles.
+    "complaint_repeat": {
+        "en": (
+            "I'm sorry I still couldn't help. This may be something I can't do in chat: "
+            "our customer service team can help you through the app or by phone. If you'd "
+            "like to try once more, a short description of what you need works best "
+            '(e.g. "show my last 5 transactions").'
+        ),
+        "tr": (
+            "Üzgünüm, hâlâ yardımcı olamadım. Bu, sohbette yapamadığım bir işlem olabilir: "
+            "müşteri hizmetlerimiz uygulama ya da telefon üzerinden yardımcı olabilir. "
+            "Bir kez daha denemek isterseniz, ne istediğinizi kısaca yazmanız en iyisi "
+            '(ör. "son 5 işlemimi göster").'
+        ),
+    },
+    "thanks": {
+        "en": "You're welcome! Is there anything else I can help with?",
+        "tr": "Rica ederim! Başka bir konuda yardımcı olabilir miyim?",
+    },
     "security": {
         "en": (
             "For your security, please never share card numbers, PINs, passwords or "
@@ -137,6 +182,48 @@ CATEGORIES_TR = {
 
 def text(key: str, language: Language) -> str:
     return TEXT[key][language]
+
+
+# How an earlier reply understood the customer, for "I took your last message as ...".
+INTENT_AS: dict[str, dict[Language, str]] = {
+    "greeting": {"en": "a greeting", "tr": "bir selamlaşma"},
+    "capabilities": {
+        "en": "a question about what I can do",
+        "tr": "yapabileceklerimle ilgili bir soru",
+    },
+    "balance": {"en": "a question about your balance", "tr": "bakiye sorusu"},
+    "transactions": {
+        "en": "a request for your recent transactions",
+        "tr": "son işlemlerinizi görme isteği",
+    },
+    "spending_summary": {
+        "en": "a question about your spending totals",
+        "tr": "harcama toplamlarınızla ilgili bir soru",
+    },
+    "card_status": {"en": "a question about your cards", "tr": "kartlarınızla ilgili bir soru"},
+    "freeze_card": {"en": "a request to freeze a card", "tr": "kart dondurma isteği"},
+    "general_faq": {"en": "a general banking question", "tr": "genel bir bankacılık sorusu"},
+    "out_of_scope": {
+        "en": "something outside what I can help with",
+        "tr": "yardımcı olabildiğim konuların dışında bir soru",
+    },
+}
+
+
+def last_reply_intent(history: Sequence[ChatTurn]) -> str | None:
+    """The intent of the most recent assistant reply in the history, if any."""
+    return next((t.intent for t in reversed(history) if t.role == "assistant"), None)
+
+
+def complaint_reply(history: Sequence[ChatTurn], language: Language) -> str:
+    """Apology + how the last reply understood the customer + what can be done; after a
+    complaint that already got this answer, point to customer service instead."""
+    previous = last_reply_intent(history)
+    if previous == "complaint":
+        return text("complaint_repeat", language)
+    what = INTENT_AS.get(previous or "", {}).get(language)
+    understood = text("complaint_understood", language).format(what=what) if what else ""
+    return text("complaint", language).format(understood=understood)
 
 
 def account_reply(result: AccountResult, language: Language) -> str:

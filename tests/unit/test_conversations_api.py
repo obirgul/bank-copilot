@@ -72,7 +72,14 @@ def test_send_message_stores_both_sides_and_sets_title(client):
     assert bot["role"] == "assistant" and bot["content"] == chat["reply"]
     assert bot["intent"] == chat["intent"] == "balance"
     assert bot["meta"]["handled_by"] == ["concierge", "account"]
-    assert set(bot["meta"]) == {"tool_calls", "warnings", "needs_confirmation", "handled_by"}
+    assert set(bot["meta"]) == {
+        "tool_calls",
+        "warnings",
+        "needs_confirmation",
+        "handled_by",
+        "trace",
+    }
+    assert bot["meta"]["trace"]["intent_source"] == "rules"
     assert "18450.75" in bot["content"]
 
     messages = client.get(f"/api/conversations/{conv['id']}/messages", headers=A).json()
@@ -190,3 +197,53 @@ def test_cannot_rename_another_customers_conversation(client):
     resp = client.patch(f"/api/conversations/{conv['id']}", json={"title": "x"}, headers=B)
     assert resp.status_code == 404
     assert client.get("/api/conversations", headers=A).json()[0]["title"] == "New chat"
+
+
+def _exchange(client, headers=A, message="What is my balance?"):
+    conv = _create(client, headers)
+    body = client.post(
+        f"/api/conversations/{conv['id']}/messages", json={"message": message}, headers=headers
+    ).json()
+    return conv, body["user_message"], body["assistant_message"]
+
+
+def _feedback_url(conv, msg):
+    return f"/api/conversations/{conv['id']}/messages/{msg['id']}/feedback"
+
+
+def test_feedback_set_change_clear(client):
+    conv, _, bot = _exchange(client)
+    assert bot["feedback"] is None
+    url = _feedback_url(conv, bot)
+
+    resp = client.put(url, json={"rating": "down", "comment": "  wrong account  "}, headers=A)
+    assert resp.status_code == 200
+    assert resp.json()["rating"] == "down" and resp.json()["comment"] == "wrong account"
+
+    resp = client.put(url, json={"rating": "up", "comment": "   "}, headers=A)
+    assert resp.json()["rating"] == "up" and resp.json()["comment"] is None
+    messages = client.get(f"/api/conversations/{conv['id']}/messages", headers=A).json()
+    assert [m["feedback"] and m["feedback"]["rating"] for m in messages] == [None, "up"]
+
+    assert client.delete(url, headers=A).status_code == 204
+    assert client.delete(url, headers=A).status_code == 404
+    messages = client.get(f"/api/conversations/{conv['id']}/messages", headers=A).json()
+    assert messages[1]["feedback"] is None
+
+
+def test_feedback_only_on_own_assistant_replies(client):
+    conv, user, bot = _exchange(client)
+    assert (
+        client.put(_feedback_url(conv, user), json={"rating": "up"}, headers=A).status_code == 404
+    )
+    # Another customer cannot rate (or see) A's reply.
+    assert client.put(_feedback_url(conv, bot), json={"rating": "up"}, headers=B).status_code == 404
+    other, _, _ = _exchange(client, B)
+    url = f"/api/conversations/{other['id']}/messages/{bot['id']}/feedback"
+    assert client.put(url, json={"rating": "up"}, headers=B).status_code == 404
+
+
+@pytest.mark.parametrize("body", [{"rating": "meh"}, {}, {"rating": "up", "comment": "x" * 501}])
+def test_feedback_validation(client, body):
+    conv, _, bot = _exchange(client)
+    assert client.put(_feedback_url(conv, bot), json=body, headers=A).status_code == 422

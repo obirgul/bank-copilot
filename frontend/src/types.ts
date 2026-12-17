@@ -19,11 +19,44 @@ export interface ToolCall {
   result: unknown;
 }
 
+/** One LLM call of a turn; `purpose` is the output schema it produced. */
+export interface LLMCallTrace {
+  purpose: string;
+  model: string;
+  ms: number;
+  ok: boolean;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  error: string | null;
+}
+
+export type IntentSource = "llm" | "rules" | "rules_fallback" | "safety";
+
+/** How a reply was produced (model, timings, LLM calls). */
+export interface Trace {
+  intent_source: IntentSource;
+  model: string | null;
+  total_ms: number;
+  stages_ms: Record<string, number>;
+  llm_calls: LLMCallTrace[];
+}
+
 export interface MessageMeta {
   tool_calls?: ToolCall[];
   warnings?: string[];
   needs_confirmation?: boolean;
   handled_by?: string[];
+  trace?: Trace;
+}
+
+export type Rating = "up" | "down";
+
+export interface Feedback {
+  rating: Rating;
+  comment: string | null;
+  /** button: the thumbs; chat: a complaint / thank-you message after the reply. */
+  source: "button" | "chat";
+  updated_at: string;
 }
 
 export type Role = "user" | "assistant";
@@ -36,6 +69,8 @@ export interface Message {
   intent: string | null;
   meta: MessageMeta;
   created_at: string;
+  /** The customer's thumbs up / down on an assistant reply. */
+  feedback?: Feedback | null;
 }
 
 export interface ChatResponse {
@@ -45,10 +80,13 @@ export interface ChatResponse {
   tool_calls: ToolCall[];
   needs_confirmation: boolean;
   warnings: string[];
+  trace?: Trace | null;
 }
 
 export interface SendMessageResult {
   user_message: Message;
   assistant_message: Message;
   response: ChatResponse;
+  /** An earlier reply this message rated through the chat, if any. */
+  rated_message_id: string | null;
 }

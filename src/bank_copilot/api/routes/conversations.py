@@ -19,6 +19,8 @@ from bank_copilot.schemas import (
     ConversationCreate,
     ConversationRename,
     CustomerSummary,
+    Feedback,
+    FeedbackSet,
     Message,
     MessageCreate,
     MessageExchange,
@@ -88,7 +90,33 @@ def post_message(
         user_message=Message.model_validate(exchange.user_message),
         assistant_message=Message.model_validate(exchange.assistant_message),
         response=exchange.response,
+        rated_message_id=exchange.rated_message_id,
     )
+
+
+_FEEDBACK_PATH = "/conversations/{conversation_id}/messages/{message_id}/feedback"
+
+
+@router.put(_FEEDBACK_PATH, response_model=Feedback)
+def set_feedback(
+    store: Store, customer_id: CustomerId, conversation_id: str, message_id: str, body: FeedbackSet
+) -> dict:
+    """Thumbs up / down on an assistant reply; a new rating replaces the old one."""
+    feedback = store.set_feedback(
+        customer_id, conversation_id, message_id, body.rating, body.comment
+    )
+    if feedback is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Reply not found.")
+    return feedback
+
+
+@router.delete(_FEEDBACK_PATH, status_code=status.HTTP_204_NO_CONTENT)
+def clear_feedback(
+    store: Store, customer_id: CustomerId, conversation_id: str, message_id: str
+) -> Response:
+    if not store.clear_feedback(customer_id, conversation_id, message_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Feedback not found.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
