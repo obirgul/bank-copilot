@@ -68,6 +68,10 @@ class OpenAICompatibleLLM:
 
         choice = response.choices[0] if response.choices else None
         content = choice.message.content if choice else None
+        if not content and choice is not None:
+            # Thinking models (e.g. Qwen3.5 in LM Studio) may return the schema-constrained
+            # answer in `reasoning_content` with an empty `content`. It is still validated.
+            content = getattr(choice.message, "reasoning_content", None)
         if not content:
             reason = choice.finish_reason if choice else "no_choices"
             raise LLMError(f"LLM returned no content (finish_reason={reason})")

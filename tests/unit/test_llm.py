@@ -112,7 +112,9 @@ def test_anthropic_llm_errors_become_llm_error(response):
         )
 
 
-def _openai_stub(content=None, finish_reason="stop", error=None, no_choices=False):
+def _openai_stub(
+    content=None, finish_reason="stop", error=None, no_choices=False, reasoning_content=None
+):
     calls = []
 
     def create(**kwargs):
@@ -124,7 +126,8 @@ def _openai_stub(content=None, finish_reason="stop", error=None, no_choices=Fals
             if no_choices
             else [
                 SimpleNamespace(
-                    message=SimpleNamespace(content=content), finish_reason=finish_reason
+                    message=SimpleNamespace(content=content, reasoning_content=reasoning_content),
+                    finish_reason=finish_reason,
                 )
             ]
         )
@@ -167,6 +170,14 @@ def test_openai_compatible_errors_become_llm_error(stub):
         OpenAICompatibleLLM(model="m", base_url="http://x/v1", client=client).structured(
             system="s", user="u", schema=IntentClassification
         )
+
+
+def test_openai_compatible_reads_reasoning_content():
+    # LM Studio with a thinking model: answer in reasoning_content, content empty.
+    client, _ = _openai_stub(content="", reasoning_content='{"intent": "balance"}')
+    llm = OpenAICompatibleLLM(model="m", base_url="http://x/v1", client=client)
+    out = llm.structured(system="s", user="u", schema=IntentClassification)
+    assert out.intent is Intent.BALANCE
 
 
 def test_build_llm_openai_compatible():
