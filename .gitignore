@@ -7,6 +7,11 @@ venv/
 build/
 dist/
 
+# Web UI (frontend/)
+node_modules/
+*.tsbuildinfo
+npm-debug.log*
+
 # Tooling
 .pytest_cache/
 .ruff_cache/

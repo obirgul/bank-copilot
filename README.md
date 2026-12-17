@@ -108,6 +108,7 @@ src/bank_copilot/
   orchestrator.py       composition root: data access + LLM + agents
   config.py             settings from environment variables
   data/mock_bank.json   fixture for the offline in-memory backend
+frontend/               web UI: Vite + React + TypeScript chat client (nginx image for Docker)
 migrations/             Alembic: schema, roles + RLS, seed data
 docker/postgres/        init script: the app's restricted login role
 tests/unit/             offline tests (in-memory backend, fake LLM)
@@ -177,6 +178,25 @@ curl -s localhost:8000/chat -H 'content-type: application/json' \
 Sample customers: `cust_001` (two TRY accounts, debit + credit card) and `cust_002`
 (one EUR account, debit card).
 
+### Web UI
+
+A small chat client in `frontend/` (Vite + React + TypeScript). Pick a demo customer (no
+passwords; names are never shown), chat in multiple conversations, confirm actions such as
+freezing a card, and open **Details** under any reply to see the intent, which agents
+handled it, warnings (e.g. `intent_llm_fallback`) and every tool call with its arguments
+and result.
+
+Requires Node.js 20.19+ (e.g. `brew install node`).
+
+```bash
+make web-install      # npm ci in frontend/
+make run              # API on :8000 (one terminal)
+make web-dev          # UI on http://localhost:5173, proxies /api to :8000 (another terminal)
+```
+
+With Docker, `make up` also builds the UI and serves it on http://localhost:5173
+(`WEB_PORT` to change), with nginx proxying `/api/` to the API container.
+
 ## Roadmap
 
 1. **LLM in the Concierge** – intent classification with structured (JSON) output
@@ -190,7 +210,7 @@ Sample customers: `cust_001` (two TRY accounts, debit + credit card) and `cust_0
    security, audit log of every tool call (done).
 6. **More tools** – transfers between own accounts, scheduled payments, dispute a transaction.
 7. **MCP server** – expose the read tools to AI assistants via MCP (FastMCP).
-8. **Simple chat UI** (Docker / docker-compose: done).
+8. **Simple chat UI** – web UI in `frontend/` with a developer details panel (done).
 
 ## License
 

@@ -5,7 +5,7 @@ PG_OWNER_URL ?= postgresql+psycopg://bank_copilot:bank_copilot_dev@localhost:543
 export MIGRATIONS_DATABASE_URL ?= $(PG_OWNER_URL)/bank_copilot
 export TEST_DATABASE_URL ?= $(PG_OWNER_URL)/bank_copilot_test
 
-.PHONY: install run test test-db lint db-up db-down migrate up down
+.PHONY: install run test test-db lint db-up db-down migrate up down web-install web-dev web-build web-lint
 
 install:            ## create .venv and install the project with dev + llm extras
 	$(PY) -m venv .venv
@@ -35,7 +35,20 @@ db-down:            ## stop the stack (data volume is kept; `docker compose down
 migrate:            ## apply migrations to the local database
 	.venv/bin/alembic upgrade head
 
-up:                 ## full stack in Docker: db + migrations + API on :8000
+up:                 ## full stack in Docker: db + migrations + API on :8000 + web UI on :5173
 	docker compose up -d --build --wait
 
 down: db-down
+
+web-install:        ## install the web UI's npm dependencies (needs Node.js)
+	npm --prefix frontend ci
+
+web-dev:            ## web UI on http://localhost:5173, proxies /api to `make run` on :8000
+	npm --prefix frontend run dev
+
+web-build:          ## type-check and build the web UI into frontend/dist
+	npm --prefix frontend run build
+
+web-lint:           ## eslint + TypeScript check for the web UI
+	npm --prefix frontend run lint
+	npm --prefix frontend run typecheck
