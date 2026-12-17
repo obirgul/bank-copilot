@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { relativeTime } from "../format";
 import type { Conversation } from "../types";
+import { CloseIcon, PencilIcon } from "./icons";
 
 const TITLE_MAX = 200;
 
@@ -91,16 +92,16 @@ export default function Sidebar(props: Props) {
                     aria-label={`Rename "${c.title}"`}
                     title="Rename"
                   >
-                    ✎
+                    <PencilIcon size={16} />
                   </button>
                   <button
                     type="button"
-                    className="icon-button"
+                    className="icon-button delete"
                     onClick={() => props.onDelete(c)}
                     aria-label={`Delete "${c.title}"`}
                     title="Delete"
                   >
-                    ×
+                    <CloseIcon size={16} />
                   </button>
                 </>
               )}

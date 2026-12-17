@@ -109,6 +109,16 @@ class ChatResponse(BaseModel):
     needs_confirmation: bool = False
     warnings: list[str] = Field(default_factory=list)
     trace: Trace | None = None
+    # With needs_confirmation: what the confirmation would do, for the UI to spell out.
+    action: PendingAction | None = None
+
+
+class PendingAction(BaseModel):
+    """A state-changing action waiting for the customer's explicit confirmation."""
+
+    kind: Literal["freeze_card"]
+    card_kind: str
+    card_last4: str = Field(..., pattern=r"^\d{4}$")
 
 
 class LLMCallTrace(BaseModel):

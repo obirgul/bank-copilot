@@ -112,3 +112,18 @@ def test_tool_calls_are_audited_without_results(assistant, data):
         "get_accounts",
         "ok",
     )
+
+
+def test_confirmation_names_the_card_it_would_freeze(assistant):
+    resp = assistant.handle(
+        ChatRequest(customer_id="cust_001", message="Please freeze my card ending 9034")
+    )
+    assert resp.needs_confirmation
+    assert resp.action is not None
+    assert (resp.action.kind, resp.action.card_kind, resp.action.card_last4) == (
+        "freeze_card",
+        "credit",
+        "9034",
+    )
+    plain = assistant.handle(ChatRequest(customer_id="cust_001", message="What is my balance?"))
+    assert plain.action is None

@@ -41,12 +41,20 @@ export interface Trace {
   llm_calls: LLMCallTrace[];
 }
 
+/** A state-changing action waiting for the customer's confirmation. */
+export interface PendingAction {
+  kind: "freeze_card";
+  card_kind: string;
+  card_last4: string;
+}
+
 export interface MessageMeta {
   tool_calls?: ToolCall[];
   warnings?: string[];
   needs_confirmation?: boolean;
   handled_by?: string[];
   trace?: Trace;
+  action?: PendingAction | null;
 }
 
 export type Rating = "up" | "down";

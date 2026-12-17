@@ -90,7 +90,14 @@ def send_message(
     )
     meta = response.model_dump(
         mode="json",
-        include={"tool_calls", "warnings", "needs_confirmation", "handled_by", "trace"},
+        include={
+            "tool_calls",
+            "warnings",
+            "needs_confirmation",
+            "handled_by",
+            "trace",
+            "action",
+        },
     )
     assistant_msg = store.add_message(
         customer_id, conversation_id, "assistant", response.reply, str(response.intent), meta

@@ -29,3 +29,29 @@ export function clockTime(iso: string): string {
 export function customerLabel(c: { id: string; segment: string; preferred_language: string }) {
   return `${c.id} · ${c.segment} · ${c.preferred_language.toUpperCase()}`;
 }
+
+/** Turkish letters in a reply mean it is written in Turkish: format its numbers that way. */
+export function localeOf(text: string): string {
+  return /[çğıöşüÇĞİÖŞÜ]/.test(text) ? "tr-TR" : "en-GB";
+}
+
+/**
+ * "-1450.25", "TRY" -> "−1.450,25 TRY" (tr-TR) / "−1,450.25 TRY" (en-GB). The currency code
+ * stays visible; a true minus sign keeps columns of amounts aligned.
+ */
+export function formatMoney(amount: string, currency: string, locale: string): string {
+  const value = Number(amount.replace(",", "."));
+  if (!Number.isFinite(value)) return `${amount} ${currency}`;
+  const digits = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Math.abs(value));
+  return `${value < 0 ? "−" : ""}${digits} ${currency}`;
+}
+
+/** "2026-12-10" -> "10 Ara 2026" / "10 Dec 2026". */
+export function formatDate(iso: string, locale: string): string {
+  const date = new Date(`${iso}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+}

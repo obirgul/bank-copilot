@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Feedback, Rating } from "../types";
+import { ThumbDownIcon, ThumbUpIcon } from "./icons";
 
 interface Props {
   feedback: Feedback | null | undefined;
@@ -46,32 +47,32 @@ export default function FeedbackBar({ feedback, disabled, onRate }: Props) {
 
   const off = disabled || busy;
   return (
-    <div className="feedback">
+    <div className={`feedback${rating ? " rated" : ""}`}>
       <div className="feedback-buttons">
         <button
           type="button"
-          className={`icon-button thumb${rating === "up" ? " active" : ""}`}
+          className={`thumb${rating === "up" ? " active" : ""}`}
           aria-label="Good reply"
           aria-pressed={rating === "up"}
           title="Good reply"
           disabled={off}
           onClick={() => void click("up")}
         >
-          👍
+          <ThumbUpIcon size={16} />
         </button>
         <button
           type="button"
-          className={`icon-button thumb${rating === "down" ? " active down" : ""}`}
+          className={`thumb${rating === "down" ? " active down" : ""}`}
           aria-label="Bad reply"
           aria-pressed={rating === "down"}
           title="Bad reply"
           disabled={off}
           onClick={() => void click("down")}
         >
-          👎
+          <ThumbDownIcon size={16} />
         </button>
         {rating === "down" && feedback?.comment && !askComment && (
-          <span className="muted small feedback-comment" title={feedback.comment}>
+          <span className="feedback-comment" title={feedback.comment}>
             “{feedback.comment}”{feedback.source === "chat" && " (from the chat)"}
           </span>
         )}

@@ -78,6 +78,7 @@ def test_send_message_stores_both_sides_and_sets_title(client):
         "needs_confirmation",
         "handled_by",
         "trace",
+        "action",
     }
     assert bot["meta"]["trace"]["intent_source"] == "rules"
     assert "18450.75" in bot["content"]

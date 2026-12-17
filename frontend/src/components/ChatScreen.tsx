@@ -3,6 +3,7 @@ import { ApiError, api } from "../api/client";
 import type { Conversation, Message, Rating } from "../types";
 import Composer from "./Composer";
 import ErrorBanner from "./ErrorBanner";
+import { MenuIcon } from "./icons";
 import MessageBubble from "./MessageBubble";
 import Sidebar from "./Sidebar";
 
@@ -241,54 +242,57 @@ export default function ChatScreen({ customerId, onSwitchCustomer, onUnauthorize
         <header className="chat-header">
           <button
             type="button"
-            className="button menu-button"
+            className="menu-button"
             onClick={() => setSidebarOpen(true)}
             aria-label="Show conversations"
           >
-            ☰
+            <MenuIcon size={20} />
           </button>
           <h1 className="chat-title">{active?.title ?? "New chat"}</h1>
         </header>
 
-        <div className="messages" aria-live="polite">
-          {loadingMessages && <p className="muted center">Loading messages…</p>}
-          {!loadingMessages && messages.length === 0 && !sending && (
-            <div className="empty">
-              <p className="muted">Ask about your accounts, cards or spending. Try:</p>
-              <div className="examples">
-                {EXAMPLES.map((example) => (
-                  <button
-                    key={example}
-                    type="button"
-                    className="chip"
-                    onClick={() => setDraft(example)}
-                  >
-                    {example}
-                  </button>
-                ))}
+        <div className="messages" aria-live="polite" aria-busy={loadingMessages || sending}>
+          <div className="thread">
+            {loadingMessages && <p className="thread-status">Loading this conversation…</p>}
+            {!loadingMessages && messages.length === 0 && !sending && (
+              <div className="empty">
+                <h2 className="empty-title">What would you like to check?</h2>
+                <p className="empty-text">
+                  Balances, recent transactions, spending by category and your cards. Anything
+                  that changes your account, like freezing a card, asks you first.
+                </p>
+                <ul className="examples" aria-label="Example questions">
+                  {EXAMPLES.map((example) => (
+                    <li key={example}>
+                      <button type="button" className="example" onClick={() => setDraft(example)}>
+                        {example}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </div>
-            </div>
-          )}
-          {messages.map((m, i) => (
-            <MessageBubble
-              key={m.id}
-              message={m}
-              canConfirm={i === lastIndex}
-              confirmDisabled={sending}
-              onConfirm={() => confirmAt(i)}
-              onRate={(rating, comment) => rateMessage(m, rating, comment)}
-            />
-          ))}
-          {sending && (
-            <div className="message assistant">
-              <div className="bubble typing" aria-label="Assistant is typing">
-                <span />
-                <span />
-                <span />
+            )}
+            {messages.map((m, i) => (
+              <MessageBubble
+                key={m.id}
+                message={m}
+                canConfirm={i === lastIndex}
+                confirmDisabled={sending}
+                onConfirm={() => confirmAt(i)}
+                onRate={(rating, comment) => rateMessage(m, rating, comment)}
+              />
+            ))}
+            {sending && (
+              <div className="message assistant">
+                <div className="bubble typing" role="status" aria-label="Looking this up">
+                  <span />
+                  <span />
+                  <span />
+                </div>
               </div>
-            </div>
-          )}
-          <div ref={endRef} />
+            )}
+            <div ref={endRef} />
+          </div>
         </div>
 
         {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}

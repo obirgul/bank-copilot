@@ -47,6 +47,7 @@ from bank_copilot.llm.trace import record_llm_calls
 from bank_copilot.repositories import DataAccess
 from bank_copilot.schemas import (
     ACCOUNT_INTENTS,
+    AccountResult,
     AccountTask,
     ChatRequest,
     ChatResponse,
@@ -54,6 +55,7 @@ from bank_copilot.schemas import (
     Intent,
     Language,
     LLMCallTrace,
+    PendingAction,
     Trace,
 )
 
@@ -138,6 +140,7 @@ class ConciergeAgent:
                 tool_calls=result.tool_calls,
                 needs_confirmation=result.needs_confirmation,
                 warnings=[*warnings, *result.warnings],
+                action=_pending_action(result),
             )
         else:
             draft = self._answer_directly(intent, request.message, language, request.history)
@@ -311,3 +314,17 @@ def _ms(start: float) -> int:
 def _turns(history: list[ChatTurn]) -> list[dict[str, str]]:
     """History for the LLM: what was said, not our own bookkeeping (intents)."""
     return [t.model_dump(include={"role", "content"}) for t in history]
+
+
+def _pending_action(result: AccountResult) -> PendingAction | None:
+    """The card a confirmation would freeze (also inside a combined result)."""
+    if not result.needs_confirmation:
+        return None
+    parts = result.data.get("parts", [{"outcome": result.outcome, "data": result.data}])
+    for part in parts:
+        if part["outcome"] == "freeze_needs_confirmation":
+            card = part["data"]["card"]
+            return PendingAction(
+                kind="freeze_card", card_kind=card["kind"], card_last4=card["last4"]
+            )
+    return None
