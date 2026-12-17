@@ -56,7 +56,9 @@ INTENT_KEYWORDS: list[tuple[Intent, tuple[str, ...]]] = [
 
 # Very small guardrail: customers must never share full card numbers, PINs or passwords.
 CARD_NUMBER_RE = re.compile(r"\b(?:\d[ -]?){13,19}\b")
-SECRET_WORDS = ("pin", "password", "şifre", "cvv", "cvc", "otp")
+SECRET_WORDS = ("pin", "password", "passcode", "cvv", "cvc", "otp")
+# Turkish words take suffixes ("şifrem", "parolamı", "pinim"): match them as prefixes.
+SECRET_WORDS_TR = ("şifre", "parola", "pinim", "pini", "pin kod", "tek kullanımlık")
 
 
 def matches(keyword: str, text: str) -> bool:
@@ -78,6 +80,8 @@ def safety_warnings(message: str) -> list[str]:
     if CARD_NUMBER_RE.search(message):
         warnings.append("possible_card_number")
     text = message.lower()
-    if any(re.search(rf"\b{w}\b", text) for w in SECRET_WORDS):
+    if any(re.search(rf"\b{w}\b", text) for w in SECRET_WORDS) or any(
+        re.search(rf"\b{w}", text) for w in SECRET_WORDS_TR
+    ):
         warnings.append("possible_secret")
     return warnings

@@ -32,12 +32,29 @@ ACCOUNT_INTENTS = {
 }
 
 
+Language = Literal["en", "tr"]
+HISTORY_MAX_TURNS = 20
+
+
+class ChatTurn(BaseModel):
+    """One earlier message of the conversation, given to the assistant as context."""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., max_length=4000)
+
+
 class ChatRequest(BaseModel):
     customer_id: str = Field(..., examples=["cust_001"])
     message: str = Field(..., min_length=1, max_length=2000, examples=["What is my balance?"])
     confirm: bool = Field(
         default=False,
         description="Explicit customer confirmation for a state-changing action (card freeze).",
+    )
+    history: list[ChatTurn] = Field(
+        default_factory=list,
+        max_length=HISTORY_MAX_TURNS,
+        description="Earlier messages of this conversation, oldest first. Context only: "
+        "it never carries identity or confirmation.",
     )
 
 
@@ -54,15 +71,22 @@ class AccountTask(BaseModel):
     intent: Intent
     message: str
     confirm: bool = False
+    # Card the customer referred to, possibly resolved from earlier messages ("that one").
+    # Only a hint: the Account agent still looks it up among this customer's own cards.
+    card_last4: str | None = Field(default=None, pattern=r"^\d{4}$")
 
 
 class AccountResult(BaseModel):
     """What the Account agent returns to the Concierge."""
 
     ok: bool
-    summary: str
+    summary: str  # English, factual. The Concierge words the final reply.
     tool_calls: list[ToolCall] = Field(default_factory=list)
     needs_confirmation: bool = False
+    # Machine-readable form of the result, so the Concierge can word it in any language:
+    # outcome names the case (e.g. "balance", "freeze_needs_confirmation"), data its facts.
+    outcome: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)
 
 
 class ChatResponse(BaseModel):

@@ -76,7 +76,7 @@ def test_faq_answer_comes_from_knowledge(assistant):
 def test_faq_matches_turkish_keywords(assistant):
     resp = assistant.handle(ChatRequest(customer_id="cust_002", message="en yakın şube nerede?"))
     assert resp.intent is Intent.GENERAL_FAQ
-    assert "Branches & ATMs" in resp.reply
+    assert "Şubeler ve ATM" in resp.reply  # Turkish question, Turkish answer
 
 
 def test_unmatched_faq_lists_topics_instead_of_asking_to_rephrase(data):

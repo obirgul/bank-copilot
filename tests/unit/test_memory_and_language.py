@@ -1,0 +1,245 @@
+"""Multi-turn memory, Turkish replies and the grounded LLM reply writer (offline)."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from bank_copilot.agents.concierge import replies
+from bank_copilot.agents.concierge.prompts import IntentClassification, ReplyDraft
+from bank_copilot.api import create_app
+from bank_copilot.chat_history import REDACTED
+from bank_copilot.config import Settings
+from bank_copilot.llm import FakeLLM
+from bank_copilot.llm.base import build_messages
+from bank_copilot.orchestrator import build_assistant
+from bank_copilot.schemas import ChatRequest, ChatTurn, Intent
+from tests.unit.test_llm import echo_draft
+
+
+def _assistant(data, llm=None):
+    return build_assistant(settings=Settings(llm_provider="none"), data=data, llm=llm)
+
+
+def _req(message, customer="cust_001", history=(), confirm=False):
+    turns = [ChatTurn(role=r, content=c) for r, c in history]
+    return ChatRequest(customer_id=customer, message=message, history=turns, confirm=confirm)
+
+
+# --- Turkish replies without an LLM -----------------------------------------------------
+
+
+def test_turkish_balance_reply_offline(assistant):
+    resp = assistant.handle(_req("Bakiyem ne kadar?"))
+    assert resp.reply.startswith("Hesaplarınız:")
+    assert "Vadesiz hesap" in resp.reply
+    assert "18450.75" in resp.reply
+
+
+def test_english_reply_is_unchanged(assistant):
+    resp = assistant.handle(_req("What is my balance?"))
+    assert resp.reply.startswith("Your accounts:")
+
+
+def test_turkish_greeting_and_out_of_scope(assistant):
+    assert assistant.handle(_req("merhaba")).reply == replies.text("greeting", "tr")
+    resp = assistant.handle(_req("bana bir fıkra anlat"))
+    assert resp.intent is Intent.OUT_OF_SCOPE
+    assert resp.reply == replies.text("out_of_scope", "tr")
+
+
+def test_turkish_spending_categories(assistant):
+    resp = assistant.handle(_req("kategoriye göre harcamalarım", customer="cust_002"))
+    assert "yeme-içme: 45.90 EUR" in resp.reply
+
+
+def test_turkish_freeze_flow(assistant):
+    first = assistant.handle(_req("9034 ile biten kartımı dondur"))
+    assert first.needs_confirmation
+    assert "9034 ile biten kredi kartınızı dondurabilirim" in first.reply
+    second = assistant.handle(_req("9034 ile biten kartımı dondur", confirm=True))
+    assert "kredi kartınız artık donduruldu" in second.reply
+
+
+def test_security_reply_in_turkish_and_never_sent_to_llm(data):
+    llm = FakeLLM({"intent": "balance"})
+    resp = _assistant(data, llm).handle(_req("şifrem 1234, bakiyem ne?"))
+    assert resp.reply == replies.text("security", "tr")
+    assert llm.calls == []
+
+
+def test_turkish_secret_words_with_suffixes_are_screened(assistant):
+    for message in ("şifrem 1234", "parolamı unuttum: abc", "pinim 0000", "pin kodum 1111"):
+        resp = assistant.handle(_req(message))
+        assert "possible_secret" in resp.warnings, message
+        assert resp.tool_calls == []
+
+
+def test_language_comes_from_history_when_message_is_unclear():
+    history = [ChatTurn(role="user", content="kartlarımı göster")]
+    assert replies.detect_language("9034", history) == "tr"
+    assert replies.detect_language("9034") == "en"
+
+
+# --- multi-turn memory ------------------------------------------------------------------
+
+HISTORY = [
+    ("user", "Kartlarım ne durumda?"),
+    (
+        "assistant",
+        "Kartlarınız:\n- 4821 ile biten banka kartı: aktif\n- 9034 ile biten kredi kartı: aktif",
+    ),
+]  # fmt: skip
+
+
+def test_history_reaches_the_llm_and_resolves_the_card(data):
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "freeze_card", "language": "tr", "card_last4": "9034"},
+            ReplyDraft: echo_draft,
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("sonuncuyu dondur", history=HISTORY))
+    assert llm.calls[0]["history"] == [{"role": r, "content": c} for r, c in HISTORY]
+    assert resp.needs_confirmation
+    freeze = resp.tool_calls[-1]
+    assert freeze.arguments == {"card_id": "card_502", "confirm": False}
+    assert "9034" in resp.reply
+
+
+def test_card_hint_cannot_reach_another_customers_card(data):
+    # 7720 is not one of cust_001's cards: the hint is ignored, the agent asks which card.
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "freeze_card", "card_last4": "7720"},
+            ReplyDraft: echo_draft,
+        }
+    )
+    # The digits do occur in the conversation, but they are not this customer's card.
+    resp = _assistant(data, llm).handle(_req("freeze that one", history=[("user", "card 7720?")]))
+    assert not resp.needs_confirmation
+    assert all(c.name != "freeze_card" for c in resp.tool_calls)
+    assert "Which card" in resp.reply
+
+
+def test_card_digits_not_in_the_conversation_are_ignored(data):
+    # The model "resolves" a card nobody mentioned: the hint is dropped.
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "freeze_card", "card_last4": "9034"},
+            ReplyDraft: echo_draft,
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("freeze my card"))
+    assert not resp.needs_confirmation
+    assert "Which card" in resp.reply
+
+
+def test_invalid_card_digits_from_the_model_mean_no_card():
+    parsed = IntentClassification.model_validate({"intent": "balance", "card_last4": "}"})
+    assert parsed.card_last4 == ""
+
+
+def test_turkish_card_kind_picks_the_card_offline(assistant):
+    resp = assistant.handle(_req("kredi kartımı dondur"))
+    assert resp.needs_confirmation
+    assert "9034" in resp.reply
+
+
+def test_history_never_confirms_an_action(data):
+    history = [("user", "freeze card 9034"), ("assistant", "Please confirm."), ("user", "yes")]
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "freeze_card", "card_last4": "9034"},
+            ReplyDraft: echo_draft,
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("yes, do it", history=history))
+    assert resp.needs_confirmation  # only confirm=True on the request freezes the card
+
+
+def test_build_messages_alternates_and_starts_with_user():
+    msgs = build_messages(
+        [
+            {"role": "assistant", "content": "dangling"},
+            {"role": "user", "content": "a"},
+            {"role": "user", "content": "b"},
+            {"role": "assistant", "content": "c"},
+            {"role": "system", "content": "ignored"},
+        ],
+        "d",
+    )
+    assert msgs == [
+        {"role": "user", "content": "a\n\nb"},
+        {"role": "assistant", "content": "c"},
+        {"role": "user", "content": "d"},
+    ]
+
+
+# --- LLM reply writer and its grounding check -------------------------------------------
+
+
+def _writer(reply):
+    return FakeLLM(
+        by_schema={IntentClassification: {"intent": "balance", "language": "tr"}, ReplyDraft: reply}
+    )
+
+
+def test_llm_reply_is_used_when_grounded(data):
+    reply = "Vadesiz hesabınızda 18450.75 TRY, birikim hesabınızda 72000.00 TRY var."
+    resp = _assistant(data, _writer({"reply": reply})).handle(_req("param var mı"))
+    assert resp.reply == reply
+    assert resp.warnings == []
+
+
+def test_llm_reply_with_invented_number_falls_back_to_template(data):
+    resp = _assistant(data, _writer({"reply": "Hesabınızda 99999.99 TRY var."})).handle(
+        _req("param var mı")
+    )
+    assert resp.reply.startswith("Hesaplarınız:")
+    assert "reply_ungrounded" in resp.warnings
+
+
+def test_llm_reply_reformatted_number_is_rejected(data):
+    resp = _assistant(data, _writer({"reply": "Bakiyeniz 18.450,75 TRY."})).handle(
+        _req("param var mı")
+    )
+    assert "reply_ungrounded" in resp.warnings
+
+
+def test_reply_writer_failure_keeps_template(data):
+    llm = FakeLLM(by_schema={IntentClassification: {"intent": "greeting", "language": "tr"}})
+    resp = _assistant(data, llm).handle(_req("selam"))
+    assert resp.reply == replies.text("greeting", "tr")
+    assert "reply_llm_fallback" in resp.warnings
+
+
+def test_grounding_accepts_reformatted_dates():
+    assert replies.ungrounded_numbers("9 Aralık 2026", ["2026-12-09"]) == set()
+    assert replies.ungrounded_numbers("10 Aralık", ["2026-12-09"]) == {"10"}
+
+
+# --- conversation endpoints: history and redaction --------------------------------------
+
+
+def test_conversation_history_is_sent_and_secrets_are_redacted(data):
+    llm = FakeLLM(by_schema={IntentClassification: {"intent": "balance"}, ReplyDraft: echo_draft})
+    headers = {"X-Customer-Id": "cust_001"}
+    with TestClient(create_app(_assistant(data, llm), data)) as client:
+        conv = client.post("/api/conversations", headers=headers).json()
+        url = f"/api/conversations/{conv['id']}/messages"
+        client.post(url, json={"message": "my PIN is 1234"}, headers=headers)
+        client.post(url, json={"message": "what is my balance?"}, headers=headers)
+        stored = client.get(url, headers=headers).json()
+        conv_after = client.get("/api/conversations", headers=headers).json()[0]
+
+    assert stored[0]["content"] == REDACTED
+    assert "1234" not in str(stored)
+    assert conv_after["title"] != REDACTED  # a redacted message never becomes the title
+    # The PIN message never reached the model; the balance question came with history.
+    assert all("1234" not in str(c) for c in llm.calls)
+    first_call = llm.calls[0]
+    assert first_call["user"] == "what is my balance?"
+    assert [t["content"] for t in first_call["history"]] == [
+        REDACTED,
+        replies.text("security", "en"),
+    ]

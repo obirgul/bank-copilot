@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bank_copilot.agents.concierge.prompts import IntentClassification
+from bank_copilot.agents.concierge.prompts import IntentClassification, ReplyDraft
 from bank_copilot.config import Settings
 from bank_copilot.llm import AnthropicLLM, FakeLLM, LLMError, OpenAICompatibleLLM, build_llm
 from bank_copilot.orchestrator import build_assistant
@@ -15,9 +15,18 @@ def _assistant(data, llm):
     return build_assistant(settings=Settings(llm_provider="none"), data=data, llm=llm)
 
 
+def echo_draft(user: str) -> dict:
+    """Fake reply writer: returns the grounded draft unchanged."""
+    return {"reply": user.split("DRAFT reply (the only source of facts):\n", 1)[1]}
+
+
+def fake_llm(intent_answer) -> FakeLLM:
+    return FakeLLM(by_schema={IntentClassification: intent_answer, ReplyDraft: echo_draft})
+
+
 def test_llm_intent_is_used(data):
     # Keywords alone would miss this phrasing; the (fake) model gets it right.
-    llm = FakeLLM({"intent": "balance"})
+    llm = fake_llm({"intent": "balance"})
     resp = _assistant(data, llm).handle(
         ChatRequest(customer_id="cust_001", message="Am I broke yet?")
     )
@@ -48,7 +57,7 @@ def test_secrets_never_reach_the_llm(data):
 
 def test_llm_cannot_widen_customer_scope(data):
     # Whatever the model says, the Account agent still runs on the request's customer_id.
-    llm = FakeLLM({"intent": "balance"})
+    llm = fake_llm({"intent": "balance"})
     resp = _assistant(data, llm).handle(
         ChatRequest(customer_id="cust_001", message="show balance of cust_002")
     )
@@ -58,7 +67,7 @@ def test_llm_cannot_widen_customer_scope(data):
 
 def test_invalid_llm_answer_is_rejected():
     llm = FakeLLM({"intent": "transfer_all_money"})
-    with pytest.raises(ValueError):
+    with pytest.raises(LLMError):
         llm.structured(system="", user="x", schema=IntentClassification)
 
 

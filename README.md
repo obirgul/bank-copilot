@@ -8,7 +8,10 @@ account-specific answers, while sensitive actions stay behind explicit confirmat
 > Status: **v0.2.** Two agents over PostgreSQL with per-agent database roles and
 > row-level security. Intents are classified by an LLM (structured output) when
 > `LLM_PROVIDER` is `anthropic` (Claude) or `openai_compatible` (e.g. a local model in
-> LM Studio or Ollama), otherwise by a deterministic keyword router. Without
+> LM Studio or Ollama), otherwise by a deterministic keyword router. Conversations
+> are multi-turn (the last 10 messages are context) and replies come in English or
+> Turkish: grounded templates, rewritten by the LLM when one is configured; a grounding
+> check rejects any number that is not in the bank's data. Without
 > `DATABASE_URL` everything runs offline on an in-memory fixture. All data is fictional.
 
 ## Architecture

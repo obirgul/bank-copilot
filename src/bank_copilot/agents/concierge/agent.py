@@ -13,8 +13,14 @@ so card numbers and secrets never reach the model.
 Data access: the Concierge reads only public knowledge (FAQ) through `knowledge()`,
 which in PostgreSQL runs as the `bc_concierge` role. It has no grant on customer data.
 
-Next: conversation memory and LLM-written replies grounded only on the Account agent's
-result.
+Conversation: earlier messages arrive in `ChatRequest.history` (context only). The LLM
+uses them to classify short follow-ups and to resolve references ("that card"), which
+become a `card_last4` hint for the Account agent, never an identity or a confirmation.
+
+Replies: every reply first exists as a grounded template in the customer's language
+(English or Turkish, see `replies.py`). With an LLM, the model rewrites that draft for the
+conversation; a grounding check rejects any number not present in the draft or the tool
+results, and then the template is sent instead.
 """
 
 from __future__ import annotations
@@ -24,37 +30,36 @@ import re
 
 from bank_copilot.agents.account import NAME as ACCOUNT_NAME
 from bank_copilot.agents.account import AccountAgent
-from bank_copilot.agents.concierge import rules
-from bank_copilot.agents.concierge.prompts import INTENT_SYSTEM_PROMPT, IntentClassification
+from bank_copilot.agents.concierge import replies, rules
+from bank_copilot.agents.concierge.prompts import (
+    INTENT_SYSTEM_PROMPT,
+    LANGUAGE_NAMES,
+    REPLY_SYSTEM_PROMPT,
+    IntentClassification,
+    ReplyDraft,
+)
 from bank_copilot.llm import LLMClient, LLMError
 from bank_copilot.repositories import DataAccess
-from bank_copilot.schemas import ACCOUNT_INTENTS, AccountTask, ChatRequest, ChatResponse, Intent
+from bank_copilot.schemas import (
+    ACCOUNT_INTENTS,
+    AccountTask,
+    ChatRequest,
+    ChatResponse,
+    ChatTurn,
+    Intent,
+    Language,
+)
 
 NAME = "concierge"
 log = logging.getLogger(__name__)
 
-GREETING_REPLY = (
-    "Hello! I can show your balances, recent transactions, spending by category "
-    "and card status, or freeze a card. I can also answer general questions about "
-    "IBAN, fees, transfers (EFT/FAST, SWIFT), working hours and branches. "
-    "How can I help?"
-)
-# General question, but no FAQ entry matched: say which topics are covered.
-FAQ_TOPICS_REPLY = (
-    "I can answer general questions about IBAN, fees, domestic transfers (EFT/FAST), "
-    "international transfers (SWIFT), working hours and branches. "
-    "Which one would you like to know about?"
-)
-# Outside what the assistant does: say so plainly instead of asking to rephrase.
-OUT_OF_SCOPE_REPLY = (
-    "Sorry, I can't help with that. I can help with your balances, transactions, "
-    "spending and cards, and with general banking questions such as fees, transfers "
-    "and branches."
-)
-SECURITY_REPLY = (
-    "For your security, please never share card numbers, PINs, passwords or "
-    "one-time codes in chat. I did not process this message."
-)
+# English wording, kept as names for callers and tests.
+GREETING_REPLY = replies.text("greeting", "en")
+FAQ_TOPICS_REPLY = replies.text("faq_topics", "en")
+OUT_OF_SCOPE_REPLY = replies.text("out_of_scope", "en")
+SECURITY_REPLY = replies.text("security", "en")
+
+REPLY_MAX_CHARS = 2000
 
 
 class ConciergeAgent:
@@ -66,14 +71,17 @@ class ConciergeAgent:
     def handle(self, request: ChatRequest) -> ChatResponse:
         warnings = rules.safety_warnings(request.message)
         if warnings:
+            # Never sent to the LLM, not even for wording.
+            language = replies.detect_language(request.message, request.history)
             return ChatResponse(
-                reply=SECURITY_REPLY,
+                reply=replies.text("security", language),
                 intent=Intent.OUT_OF_SCOPE,
                 handled_by=[NAME],
                 warnings=warnings,
             )
 
-        intent, intent_warnings = self.detect_intent(request.message)
+        classification, warnings = self.detect_intent(request.message, request.history)
+        intent, language = classification.intent, classification.language
 
         if intent in ACCOUNT_INTENTS:
             task = AccountTask(
@@ -81,57 +89,123 @@ class ConciergeAgent:
                 intent=intent,
                 message=request.message,
                 confirm=request.confirm,
+                card_last4=self._card_hint(classification.card_last4, request),
             )
             result = self.account_agent.run(task)
-            reply = (
-                result.summary
-                if result.ok
-                else f"Sorry, I couldn't complete that. {result.summary}"
-            )
-            return ChatResponse(
-                reply=reply,
+            draft = replies.account_reply(result, language)
+            facts = [result.summary, *(c.result for c in result.tool_calls)]
+            response = ChatResponse(
+                reply=draft,
                 intent=intent,
                 handled_by=[NAME, ACCOUNT_NAME],
                 tool_calls=result.tool_calls,
                 needs_confirmation=result.needs_confirmation,
-                warnings=intent_warnings,
+                warnings=warnings,
+            )
+        else:
+            draft = self._answer_directly(intent, request.message, language)
+            facts = []
+            response = ChatResponse(
+                reply=draft, intent=intent, handled_by=[NAME], warnings=warnings
             )
 
-        return ChatResponse(
-            reply=self._answer_directly(intent, request.message),
-            intent=intent,
-            handled_by=[NAME],
-            warnings=intent_warnings,
-        )
+        # If classification already fell back, the model is likely down: keep the template.
+        if self.llm is not None and "intent_llm_fallback" not in warnings:
+            response.reply = self.write_reply(
+                request, language, draft, [draft, *facts], response.warnings
+            )
+        return response
 
     # --- steps --------------------------------------------------------------------------
 
-    def detect_intent(self, message: str) -> tuple[Intent, list[str]]:
+    def detect_intent(
+        self, message: str, history: list[ChatTurn] | None = None
+    ) -> tuple[IntentClassification, list[str]]:
         """LLM classification when configured; keyword router otherwise or on failure."""
-        if self.llm is None:
-            return rules.classify(message), []
+        history = history or []
+        if self.llm is not None:
+            try:
+                result = self.llm.structured(
+                    system=INTENT_SYSTEM_PROMPT,
+                    user=message,
+                    schema=IntentClassification,
+                    history=[t.model_dump() for t in history],
+                )
+                return result, []
+            except LLMError as exc:
+                log.warning("LLM intent classification failed, using keyword router: %s", exc)
+                warnings = ["intent_llm_fallback"]
+        else:
+            warnings = []
+        fallback = IntentClassification(
+            intent=rules.classify(message),
+            language=replies.detect_language(message, history),
+        )
+        return fallback, warnings
+
+    @staticmethod
+    def _card_hint(card_last4: str, request: ChatRequest) -> str | None:
+        """The model's card reference, only if those digits occur in the conversation."""
+        if not card_last4:
+            return None
+        said = " ".join([request.message, *(t.content for t in request.history)])
+        return card_last4 if re.search(rf"\b{card_last4}\b", said) else None
+
+    def write_reply(
+        self,
+        request: ChatRequest,
+        language: Language,
+        draft: str,
+        sources: list,
+        warnings: list[str],
+    ) -> str:
+        """LLM rewrite of the grounded draft for this conversation; the draft on failure."""
+        assert self.llm is not None
+        user = (
+            f"Customer's last message:\n{request.message}\n\n"
+            f"DRAFT reply (the only source of facts):\n{draft}"
+        )
         try:
             result = self.llm.structured(
-                system=INTENT_SYSTEM_PROMPT, user=message, schema=IntentClassification
+                system=REPLY_SYSTEM_PROMPT.format(language=LANGUAGE_NAMES[language]),
+                user=user,
+                schema=ReplyDraft,
+                history=[t.model_dump() for t in request.history],
             )
-            return result.intent, []
         except LLMError as exc:
-            log.warning("LLM intent classification failed, using keyword router: %s", exc)
-            return rules.classify(message), ["intent_llm_fallback"]
+            log.warning("LLM reply writing failed, using the template: %s", exc)
+            warnings.append("reply_llm_fallback")
+            return draft
 
-    def _answer_directly(self, intent: Intent, message: str) -> str:
+        reply = result.reply.strip()
+        if not reply or len(reply) > REPLY_MAX_CHARS:
+            warnings.append("reply_llm_fallback")
+            return draft
+        if unknown := replies.ungrounded_numbers(reply, sources):
+            log.warning("LLM reply has numbers not in the facts %s, using the template", unknown)
+            warnings.append("reply_ungrounded")
+            return draft
+        return reply
+
+    def _answer_directly(self, intent: Intent, message: str, language: Language) -> str:
         if intent is Intent.GREETING:
-            return GREETING_REPLY
+            return replies.text("greeting", language)
         if intent is Intent.GENERAL_FAQ:
-            text = message.lower()
-            with self.data.knowledge() as knowledge:
-                entries = knowledge.faq_entries()
-            # The most specific (longest) matching keyword wins, so "yurt dışı havale"
-            # answers SWIFT rather than EFT ("havale"), whatever order the entries have.
-            best, best_len = None, 0
-            for entry in entries:
-                for k in entry.keywords:
-                    if len(k) > best_len and re.search(rf"\b{re.escape(k)}", text):
-                        best, best_len = entry, len(k)
-            return best.answer if best else FAQ_TOPICS_REPLY
-        return OUT_OF_SCOPE_REPLY
+            return self._faq_answer(message, language)
+        return replies.text("out_of_scope", language)
+
+    def _faq_answer(self, message: str, language: Language) -> str:
+        text = message.lower()
+        with self.data.knowledge() as knowledge:
+            entries = knowledge.faq_entries("en")  # keywords cover both languages
+            translated = {e.topic: e.answer for e in knowledge.faq_entries(language)}
+        # The most specific (longest) matching keyword wins, so "yurt dışı havale"
+        # answers SWIFT rather than EFT ("havale"), whatever order the entries have.
+        best, best_len = None, 0
+        for entry in entries:
+            for k in entry.keywords:
+                if len(k) > best_len and re.search(rf"\b{re.escape(k)}", text):
+                    best, best_len = entry, len(k)
+        if best is None:
+            return replies.text("faq_topics", language)
+        return translated.get(best.topic, best.answer)

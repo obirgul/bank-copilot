@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from bank_copilot.llm.base import LLMError, T
+from bank_copilot.llm.base import LLMError, T, Turn, build_messages
 
 
 class AnthropicLLM:
@@ -28,13 +29,15 @@ class AnthropicLLM:
         self.client = client
         self.model = model
 
-    def structured(self, *, system: str, user: str, schema: type[T]) -> T:
+    def structured(
+        self, *, system: str, user: str, schema: type[T], history: Sequence[Turn] = ()
+    ) -> T:
         try:
             response = self.client.beta.messages.parse(
                 model=self.model,
                 max_tokens=2048,
                 system=system,
-                messages=[{"role": "user", "content": user}],
+                messages=build_messages(history, user),
                 output_format=schema,
                 # Classification-style calls: low effort keeps latency and cost down.
                 output_config={"effort": "low"},

@@ -22,6 +22,9 @@ from bank_copilot.tools import BankTools, ToolError
 
 NAME = "account"
 
+# Words that name a card kind, in English and Turkish ("kredi kartımı dondur").
+CARD_KIND_WORDS = {"credit": ("credit", "kredi"), "debit": ("debit", "banka kart")}
+
 
 class AccountAgent:
     def __init__(self, data: DataAccess):
@@ -37,7 +40,7 @@ class AccountAgent:
         try:
             tools = BankTools(repo, task.customer_id)
         except ToolError as exc:
-            return AccountResult(ok=False, summary=str(exc))
+            return AccountResult(ok=False, summary=str(exc), outcome="error")
 
         handler = {
             Intent.BALANCE: self._balance,
@@ -48,12 +51,12 @@ class AccountAgent:
         }.get(task.intent)
         if handler is None:
             return AccountResult(
-                ok=False, summary=f"Intent '{task.intent}' is not an account task."
+                ok=False, summary=f"Intent '{task.intent}' is not an account task.", outcome="error"
             )
         try:
             return handler(tools, task)
         except ToolError as exc:
-            return AccountResult(ok=False, summary=str(exc))
+            return AccountResult(ok=False, summary=str(exc), outcome="error")
 
     @staticmethod
     def _audit(audit: AuditLog, task: AccountTask, result: AccountResult) -> None:
@@ -85,6 +88,8 @@ class AccountAgent:
             ok=True,
             summary="Your accounts:\n" + "\n".join(lines),
             tool_calls=[ToolCall(name="get_accounts", result=accounts)],
+            outcome="balance",
+            data={"accounts": accounts},
         )
 
     def _transactions(self, tools: BankTools, task: AccountTask) -> AccountResult:
@@ -95,6 +100,8 @@ class AccountAgent:
             ok=True,
             summary="Your most recent transactions:\n" + "\n".join(lines),
             tool_calls=[ToolCall(name="list_transactions", arguments=args, result=trx)],
+            outcome="transactions",
+            data={"transactions": trx},
         )
 
     def _spending(self, tools: BankTools, task: AccountTask) -> AccountResult:
@@ -108,6 +115,8 @@ class AccountAgent:
             ok=True,
             summary="Your spending by category:\n" + "\n".join(lines),
             tool_calls=[ToolCall(name="spending_summary", result=summary)],
+            outcome="spending",
+            data={"by_currency": summary},
         )
 
     def _cards(self, tools: BankTools, task: AccountTask) -> AccountResult:
@@ -117,17 +126,21 @@ class AccountAgent:
             ok=True,
             summary="Your cards:\n" + "\n".join(lines),
             tool_calls=[ToolCall(name="get_cards", result=cards)],
+            outcome="cards",
+            data={"cards": cards},
         )
 
     def _freeze(self, tools: BankTools, task: AccountTask) -> AccountResult:
         cards = tools.get_cards()
-        card = self._pick_card(cards, task.message)
+        card = self._pick_card(cards, task.message, task.card_last4)
         if card is None:
             options = ", ".join(f"{c['kind']} ending {c['last4']}" for c in cards)
             return AccountResult(
                 ok=False,
                 summary=f"Which card should I freeze? Please name the last 4 digits ({options}).",
                 tool_calls=[ToolCall(name="get_cards", result=cards)],
+                outcome="freeze_which_card",
+                data={"cards": cards},
             )
         args = {"card_id": card["id"], "confirm": task.confirm}
         result = tools.freeze_card(**args)
@@ -139,21 +152,32 @@ class AccountAgent:
                 "Please confirm to continue.",
                 tool_calls=[call],
                 needs_confirmation=True,
+                outcome="freeze_needs_confirmation",
+                data={"card": card},
             )
         return AccountResult(
             ok=True,
             summary=f"Your {card['kind']} card ending {card['last4']} is now frozen.",
             tool_calls=[call],
+            outcome="frozen",
+            data={"card": card},
         )
 
     @staticmethod
-    def _pick_card(cards: list[dict], message: str) -> dict | None:
+    def _pick_card(cards: list[dict], message: str, hint: str | None = None) -> dict | None:
+        # Digits in the message win; otherwise the Concierge's hint (a card named earlier in
+        # the conversation). Either way only this customer's own cards can match.
         digits = set(re.findall(r"\b\d{4}\b", message))
         matches = [c for c in cards if c["last4"] in digits]
         if len(matches) == 1:
             return matches[0]
+        if not digits and hint:
+            hinted = [c for c in cards if c["last4"] == hint]
+            if len(hinted) == 1:
+                return hinted[0]
         if not digits and len(cards) == 1:
             return cards[0]
         lowered = message.lower()
-        by_kind = [c for c in cards if c["kind"] in lowered]
+        kinds = {k for k, words in CARD_KIND_WORDS.items() if any(w in lowered for w in words)}
+        by_kind = [c for c in cards if c["kind"] in kinds]
         return by_kind[0] if len(by_kind) == 1 else None

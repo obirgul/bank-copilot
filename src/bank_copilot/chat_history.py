@@ -2,8 +2,9 @@
 store its reply.
 
 Sits next to the orchestrator: the API calls it, it uses the assistant and the
-`ConversationStore`. History is only stored and shown for now; it is NOT passed to the
-LLM yet (multi-turn memory is a later roadmap step).
+`ConversationStore`. The last `HISTORY_TURNS` stored messages go to the assistant as
+context (multi-turn memory). A message that trips the safety screening (card number,
+PIN, password...) is stored redacted, so it never reaches later prompts or the database.
 """
 
 from __future__ import annotations
@@ -12,11 +13,19 @@ from dataclasses import dataclass
 from typing import Any
 
 from bank_copilot.agents import ConciergeAgent
+from bank_copilot.agents.concierge import rules
 from bank_copilot.repositories import ConversationStore
-from bank_copilot.schemas import ChatRequest, ChatResponse
+from bank_copilot.schemas import ChatRequest, ChatResponse, ChatTurn
 
 DEFAULT_TITLE = "New chat"
 TITLE_MAX_CHARS = 60
+HISTORY_TURNS = 10
+REDACTED = "[message withheld: it contained sensitive data]"
+
+
+def history_for(messages: list[dict[str, Any]], limit: int = HISTORY_TURNS) -> list[ChatTurn]:
+    """The last `limit` stored messages as assistant context, oldest first."""
+    return [ChatTurn(role=m["role"], content=m["content"][:4000]) for m in messages[-limit:]]
 
 
 def title_from_message(message: str, limit: int = TITLE_MAX_CHARS) -> str:
@@ -48,15 +57,18 @@ def send_message(
     conversation = store.get_conversation(customer_id, conversation_id)
     if conversation is None:
         raise ConversationNotFound(conversation_id)
+    history = history_for(store.list_messages(customer_id, conversation_id))
 
-    user_msg = store.add_message(customer_id, conversation_id, "user", message)
+    sensitive = bool(rules.safety_warnings(message))
+    stored = REDACTED if sensitive else message
+    user_msg = store.add_message(customer_id, conversation_id, "user", stored)
     if user_msg is None:  # deleted in the meantime
         raise ConversationNotFound(conversation_id)
-    if conversation["title"] == DEFAULT_TITLE:
+    if conversation["title"] == DEFAULT_TITLE and not sensitive:
         store.rename_conversation(customer_id, conversation_id, title_from_message(message))
 
     response = assistant.handle(
-        ChatRequest(customer_id=customer_id, message=message, confirm=confirm)
+        ChatRequest(customer_id=customer_id, message=message, confirm=confirm, history=history)
     )
     meta = response.model_dump(
         mode="json", include={"tool_calls", "warnings", "needs_confirmation", "handled_by"}

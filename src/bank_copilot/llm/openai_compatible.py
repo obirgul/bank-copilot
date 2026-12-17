@@ -10,11 +10,12 @@ model on the Mac itself, containers have no access to the Apple GPU.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
 
-from bank_copilot.llm.base import LLMError, T
+from bank_copilot.llm.base import LLMError, T, Turn, build_messages
 
 
 class OpenAICompatibleLLM:
@@ -43,14 +44,13 @@ class OpenAICompatibleLLM:
         self.client = client
         self.model = model
 
-    def structured(self, *, system: str, user: str, schema: type[T]) -> T:
+    def structured(
+        self, *, system: str, user: str, schema: type[T], history: Sequence[Turn] = ()
+    ) -> T:
         try:
             response = self.client.chat.completions.create(
                 model=self.model,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
+                messages=[{"role": "system", "content": system}, *build_messages(history, user)],
                 response_format={
                     "type": "json_schema",
                     "json_schema": {
@@ -61,7 +61,7 @@ class OpenAICompatibleLLM:
                 },
                 # Classification-style calls: deterministic and short.
                 temperature=0,
-                max_tokens=1024,
+                max_tokens=2048,
             )
         except Exception as exc:  # connection refused, timeout, model not loaded...
             raise LLMError(f"LLM call failed: {type(exc).__name__}: {exc}") from exc
