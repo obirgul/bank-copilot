@@ -30,12 +30,18 @@ class AnthropicLLM:
         self.model = model
 
     def structured(
-        self, *, system: str, user: str, schema: type[T], history: Sequence[Turn] = ()
+        self,
+        *,
+        system: str,
+        user: str,
+        schema: type[T],
+        history: Sequence[Turn] = (),
+        max_tokens: int | None = None,
     ) -> T:
         try:
             response = self.client.beta.messages.parse(
                 model=self.model,
-                max_tokens=2048,
+                max_tokens=max_tokens or 2048,
                 system=system,
                 messages=build_messages(history, user),
                 output_format=schema,

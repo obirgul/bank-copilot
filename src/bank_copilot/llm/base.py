@@ -19,11 +19,19 @@ class LLMError(RuntimeError):
 
 class LLMClient(Protocol):
     def structured(
-        self, *, system: str, user: str, schema: type[T], history: Sequence[Turn] = ()
+        self,
+        *,
+        system: str,
+        user: str,
+        schema: type[T],
+        history: Sequence[Turn] = (),
+        max_tokens: int | None = None,
     ) -> T:
         """Return the model's answer to `user`, validated against `schema`.
 
         `history` holds earlier messages of the conversation (oldest first), as context.
+        `max_tokens` caps the answer (None: the client's default); a capped, incomplete
+        answer raises `LLMError` like any other unusable answer.
         """
         ...
 

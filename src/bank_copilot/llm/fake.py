@@ -23,7 +23,13 @@ class FakeLLM:
         self.calls: list[dict[str, Any]] = []
 
     def structured(
-        self, *, system: str, user: str, schema: type[T], history: Sequence[Turn] = ()
+        self,
+        *,
+        system: str,
+        user: str,
+        schema: type[T],
+        history: Sequence[Turn] = (),
+        max_tokens: int | None = None,
     ) -> T:
         self.calls.append(
             {"system": system, "user": user, "schema": schema, "history": list(history)}

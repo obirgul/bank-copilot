@@ -21,6 +21,24 @@ INTENT_KEYWORDS: list[tuple[Intent, tuple[str, ...]]] = [
     (Intent.TRANSACTIONS, ("transaction", "history", "statement", "hareket", "işlem")),
     (Intent.CARD_STATUS, ("card", "kart")),
     (Intent.BALANCE, ("balance", "how much money", "bakiye")),
+    # Questions about the assistant itself; before FAQ so "havale ile ilgili neye
+    # yardımcı olabilirsin" is about capabilities, not the EFT answer.
+    (
+        Intent.CAPABILITIES,
+        (
+            "what can you",
+            "what else can you",
+            "can you help",
+            "capabilit",
+            "neler yapabil",
+            "ne yapabil",
+            "neye yardımcı",
+            "nelere yardımcı",
+            "cevap verebil",
+            "yapabildik",
+            "başka ne",
+        ),
+    ),
     (
         Intent.GENERAL_FAQ,
         (
@@ -47,9 +65,8 @@ INTENT_KEYWORDS: list[tuple[Intent, tuple[str, ...]]] = [
             "hey",
             "merhaba",
             "selam",
-            "what can you",
-            "neler yapabil",
-            "cevap verebil",
+            "nasılsın",
+            "how are you",
         ),
     ),
 ]

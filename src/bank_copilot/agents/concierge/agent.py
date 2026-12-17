@@ -60,6 +60,10 @@ OUT_OF_SCOPE_REPLY = replies.text("out_of_scope", "en")
 SECURITY_REPLY = replies.text("security", "en")
 
 REPLY_MAX_CHARS = 2000
+# Token caps per call. A thinking model can otherwise run on for minutes; a capped answer
+# is incomplete JSON, which fails validation and falls back to rules / the template.
+CLASSIFY_MAX_TOKENS = 300
+REPLY_MAX_TOKENS = 800
 
 
 class ConciergeAgent:
@@ -72,7 +76,9 @@ class ConciergeAgent:
         warnings = rules.safety_warnings(request.message)
         if warnings:
             # Never sent to the LLM, not even for wording.
-            language = replies.detect_language(request.message, request.history)
+            language = replies.detect_language(
+                request.message, request.history, request.preferred_language
+            )
             return ChatResponse(
                 reply=replies.text("security", language),
                 intent=Intent.OUT_OF_SCOPE,
@@ -80,7 +86,9 @@ class ConciergeAgent:
                 warnings=warnings,
             )
 
-        classification, warnings = self.detect_intent(request.message, request.history)
+        classification, warnings = self.detect_intent(
+            request.message, request.history, request.preferred_language
+        )
         intent, language = classification.intent, classification.language
 
         if intent in ACCOUNT_INTENTS:
@@ -108,29 +116,46 @@ class ConciergeAgent:
             response = ChatResponse(
                 reply=draft, intent=intent, handled_by=[NAME], warnings=warnings
             )
+        # Capability answers pick from a reference instead of rewriting a draft.
+        kind = "REFERENCE" if intent is Intent.CAPABILITIES else "DRAFT reply"
 
         # If classification already fell back, the model is likely down: keep the template.
         if self.llm is not None and "intent_llm_fallback" not in warnings:
             response.reply = self.write_reply(
-                request, language, draft, [draft, *facts], response.warnings
+                request, language, draft, [draft, *facts], response.warnings, kind
             )
+            # Small models repeat themselves on "what else?": answer that honestly instead.
+            if intent is Intent.CAPABILITIES and replies.repeats(response.reply, request.history):
+                response.reply = replies.text("capabilities_no_more", language)
+                response.warnings.append("reply_repeated")
         return response
 
     # --- steps --------------------------------------------------------------------------
 
     def detect_intent(
-        self, message: str, history: list[ChatTurn] | None = None
+        self,
+        message: str,
+        history: list[ChatTurn] | None = None,
+        preferred_language: Language | None = None,
     ) -> tuple[IntentClassification, list[str]]:
         """LLM classification when configured; keyword router otherwise or on failure."""
         history = history or []
         if self.llm is not None:
+            system = INTENT_SYSTEM_PROMPT
+            if preferred_language:
+                system += f"\n\nThe customer's preferred language: {preferred_language}."
             try:
                 result = self.llm.structured(
-                    system=INTENT_SYSTEM_PROMPT,
+                    system=system,
                     user=message,
                     schema=IntentClassification,
                     history=[t.model_dump() for t in history],
+                    max_tokens=CLASSIFY_MAX_TOKENS,
                 )
+                if replies.guess_language(message) is None:
+                    # No language signal in the message ("test", "9034"): small models
+                    # guess English; the conversation or the customer's preference decides.
+                    result.language = replies.detect_language(message, history, preferred_language)
                 return result, []
             except LLMError as exc:
                 log.warning("LLM intent classification failed, using keyword router: %s", exc)
@@ -139,7 +164,7 @@ class ConciergeAgent:
             warnings = []
         fallback = IntentClassification(
             intent=rules.classify(message),
-            language=replies.detect_language(message, history),
+            language=replies.detect_language(message, history, preferred_language),
         )
         return fallback, warnings
 
@@ -158,12 +183,13 @@ class ConciergeAgent:
         draft: str,
         sources: list,
         warnings: list[str],
+        kind: str = "DRAFT reply",
     ) -> str:
         """LLM rewrite of the grounded draft for this conversation; the draft on failure."""
         assert self.llm is not None
         user = (
             f"Customer's last message:\n{request.message}\n\n"
-            f"DRAFT reply (the only source of facts):\n{draft}"
+            f"{kind} (the only source of facts):\n{draft}"
         )
         try:
             result = self.llm.structured(
@@ -171,6 +197,7 @@ class ConciergeAgent:
                 user=user,
                 schema=ReplyDraft,
                 history=[t.model_dump() for t in request.history],
+                max_tokens=REPLY_MAX_TOKENS,
             )
         except LLMError as exc:
             log.warning("LLM reply writing failed, using the template: %s", exc)
@@ -181,6 +208,10 @@ class ConciergeAgent:
         if not reply or len(reply) > REPLY_MAX_CHARS:
             warnings.append("reply_llm_fallback")
             return draft
+        if replies.leaks_reasoning(reply):
+            log.warning("LLM reply contains the model's own reasoning, using the template")
+            warnings.append("reply_leaked_reasoning")
+            return draft
         if unknown := replies.ungrounded_numbers(reply, sources):
             log.warning("LLM reply has numbers not in the facts %s, using the template", unknown)
             warnings.append("reply_ungrounded")
@@ -190,6 +221,8 @@ class ConciergeAgent:
     def _answer_directly(self, intent: Intent, message: str, language: Language) -> str:
         if intent is Intent.GREETING:
             return replies.text("greeting", language)
+        if intent is Intent.CAPABILITIES:
+            return replies.text("capabilities", language)
         if intent is Intent.GENERAL_FAQ:
             return self._faq_answer(message, language)
         return replies.text("out_of_scope", language)

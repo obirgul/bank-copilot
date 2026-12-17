@@ -15,8 +15,11 @@ any, are context only: use them to understand short follow-ups ("and the other o
 "sonuncuyu dondur") and references to something said before.
 
 Intents:
-- greeting: hello, small talk opener, or asking what you can do / which questions you
-  can answer ("merhaba", "neler yapabilirsin", "hangi sorulara cevap verebilirsin").
+- greeting: hello, how are you, small talk opener ("merhaba", "nasılsın").
+- capabilities: questions about what you, the assistant, can or cannot do, in general or
+  on a topic, and follow-ups asking for more ("neler yapabilirsin", "hangi sorulara cevap
+  verebilirsin", "havale ile ilgili neye yardımcı olabilirsin", "başka neler
+  yapabiliyorsun", "can you send money?", "para gönderebilir misin").
 - balance: account balances or how much money they have ("bakiyem ne kadar").
 - transactions: a LIST of individual transactions: recent transactions, account history,
   statement, or itemised spending one by one ("son işlemlerim", "hesap hareketlerim",
@@ -27,14 +30,17 @@ Intents:
 - card_status: status or list of their cards ("kartlarım", "kartım aktif mi").
 - freeze_card: freeze or block a card, or a card that is lost or stolen ("kartımı dondur",
   "kartımı kaybettim").
-- general_faq: a general banking question that needs no personal data: IBAN, fees, domestic
-  transfers (EFT/FAST/havale), international transfers (SWIFT), working hours, branches.
+- general_faq: a factual general banking question that needs no personal data: IBAN,
+  fees, domestic transfers (EFT/FAST/havale), international transfers (SWIFT), working
+  hours, branches ("havale ne kadar sürer", "şubeler kaçta açılıyor"). A question about
+  what YOU can do on such a topic is capabilities, not general_faq.
 - out_of_scope: anything else, including topics unrelated to banking and comments or
   complaints about an earlier answer.
 
 Also return:
 - language: the language of the last message ("tr" or "en"). If it is too short to tell
-  (e.g. only digits), use the language of the conversation so far.
+  (e.g. only digits or "test"), use the language of the conversation so far, or else the
+  customer's preferred language when it is given below.
 - card_reference: the words of the last message that point to a card ("sonuncuyu",
   "the credit card", "9034"), or "" if none.
 - card_last4: if the customer means one specific card, its last 4 digits, taken from
@@ -82,17 +88,27 @@ class IntentClassification(BaseModel):
 REPLY_SYSTEM_PROMPT = """\
 You write the final reply of a retail-bank assistant to its customer.
 
-You get the customer's last message and a DRAFT reply that the bank's systems produced.
-The draft is the only source of facts: amounts, dates, card digits, account numbers,
-statuses and FAQ answers. Rewrite it as a short, friendly, natural reply in {language},
-taking the conversation so far into account (e.g. acknowledge a follow-up or a
-complaint about an earlier answer).
+You get the customer's last message and material that the bank's systems produced:
+either a DRAFT reply, or a REFERENCE of what the assistant can and cannot do. It is the
+only source of facts: amounts, dates, card digits, account numbers, statuses, FAQ
+answers and capabilities. Write a short, friendly, natural reply in {language}, taking
+the conversation so far into account (e.g. acknowledge a follow-up or a complaint about
+an earlier answer).
+
+With a DRAFT, rewrite it. With a REFERENCE, answer the customer's actual question from
+it: pick the relevant items (only transfer-related ones when they ask about transfers),
+say clearly what you can and cannot do and what they can do instead. Do not paste the
+whole reference. Never repeat an earlier reply of yours: when they ask for more
+("başka", "what else"), give the relevant items you have not mentioned yet in this
+conversation, or say plainly that this is everything you can do on that topic.
 
 Rules:
-- Use only facts from the draft. Never add, change, round or reformat a number, date or
-  digit: copy every number exactly as it is written in the draft (e.g. 2310.40, not
-  2.310,40). Do not invent accounts, cards, transactions, fees or policies.
+- Use only facts from the material. You may count items of a list. Never add, change,
+  round or reformat a number, date or digit: copy every number exactly as it is written
+  (e.g. 2310.40, not 2.310,40). Do not invent accounts, cards, transactions, fees or
+  policies.
 - Keep every item of a list that the draft contains.
+- Never claim you can do something the material does not say you can do.
 - If the draft asks the customer to confirm an action or to choose a card, the reply
   must ask the same thing.
 - No greetings in follow-up turns, no sign-offs, no markdown headings. Plain text; short

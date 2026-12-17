@@ -158,3 +158,35 @@ def test_title_from_message():
     assert title_from_message("  hello \n world ") == "hello world"
     long = title_from_message("a" * 100)
     assert len(long) == 60 and long.endswith("…")
+
+
+def test_rename_conversation(client):
+    conv = _create(client)
+    resp = client.patch(
+        f"/api/conversations/{conv['id']}", json={"title": "  Card   questions "}, headers=A
+    )
+    assert resp.status_code == 200
+    assert resp.json()["title"] == "Card questions"
+    listed = client.get("/api/conversations", headers=A).json()
+    assert listed[0]["title"] == "Card questions"
+
+
+def test_renamed_title_is_not_replaced_by_the_first_message(client):
+    conv = _create(client)
+    client.patch(f"/api/conversations/{conv['id']}", json={"title": "Mine"}, headers=A)
+    client.post(f"/api/conversations/{conv['id']}/messages", json={"message": "hello"}, headers=A)
+    assert client.get("/api/conversations", headers=A).json()[0]["title"] == "Mine"
+
+
+@pytest.mark.parametrize("title", ["", "   ", "x" * 201])
+def test_rename_validation(client, title):
+    conv = _create(client)
+    resp = client.patch(f"/api/conversations/{conv['id']}", json={"title": title}, headers=A)
+    assert resp.status_code == 422
+
+
+def test_cannot_rename_another_customers_conversation(client):
+    conv = _create(client, headers=A)
+    resp = client.patch(f"/api/conversations/{conv['id']}", json={"title": "x"}, headers=B)
+    assert resp.status_code == 404
+    assert client.get("/api/conversations", headers=A).json()[0]["title"] == "New chat"

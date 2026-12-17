@@ -69,6 +69,13 @@ export const api = {
       customerId,
     }),
 
+  renameConversation: (customerId: string, conversationId: string, title: string) =>
+    request<Conversation>(`/conversations/${encodeURIComponent(conversationId)}`, {
+      method: "PATCH",
+      body: { title },
+      customerId,
+    }),
+
   deleteConversation: (customerId: string, conversationId: string) =>
     request<void>(`/conversations/${encodeURIComponent(conversationId)}`, {
       method: "DELETE",

@@ -6,13 +6,14 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class Intent(StrEnum):
     """What the customer wants. The Concierge decides; the Account agent acts on it."""
 
     GREETING = "greeting"
+    CAPABILITIES = "capabilities"
     BALANCE = "balance"
     TRANSACTIONS = "transactions"
     SPENDING_SUMMARY = "spending_summary"
@@ -49,6 +50,10 @@ class ChatRequest(BaseModel):
     confirm: bool = Field(
         default=False,
         description="Explicit customer confirmation for a state-changing action (card freeze).",
+    )
+    preferred_language: Language | None = Field(
+        default=None,
+        description="The customer's preferred language, used when a message's is unclear.",
     )
     history: list[ChatTurn] = Field(
         default_factory=list,
@@ -129,6 +134,18 @@ class Message(BaseModel):
 
 class ConversationCreate(BaseModel):
     title: str | None = Field(default=None, max_length=200)
+
+
+class ConversationRename(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200, examples=["Card questions"])
+
+    @field_validator("title")
+    @classmethod
+    def _clean(cls, value: str) -> str:
+        title = " ".join(value.split())
+        if not title:
+            raise ValueError("title must not be blank")
+        return title
 
 
 class MessageCreate(BaseModel):

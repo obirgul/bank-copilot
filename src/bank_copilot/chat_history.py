@@ -67,8 +67,16 @@ def send_message(
     if conversation["title"] == DEFAULT_TITLE and not sensitive:
         store.rename_conversation(customer_id, conversation_id, title_from_message(message))
 
+    customer = store.get_customer(customer_id) or {}
+    preferred = customer.get("preferred_language")
     response = assistant.handle(
-        ChatRequest(customer_id=customer_id, message=message, confirm=confirm, history=history)
+        ChatRequest(
+            customer_id=customer_id,
+            message=message,
+            confirm=confirm,
+            history=history,
+            preferred_language=preferred if preferred in ("en", "tr") else None,
+        )
     )
     meta = response.model_dump(
         mode="json", include={"tool_calls", "warnings", "needs_confirmation", "handled_by"}

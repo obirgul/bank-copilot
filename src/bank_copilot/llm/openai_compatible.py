@@ -38,14 +38,25 @@ class OpenAICompatibleLLM:
                     'pip install -e ".[llm]"'
                 ) from exc
             # Local servers ignore the key, but the SDK requires a non-empty one.
+            # No automatic retries: a timed-out local generation would run again from the
+            # start (3x the wait); the caller falls back to rules instead.
             client = openai.OpenAI(
-                base_url=base_url, api_key=api_key or "not-needed", timeout=timeout
+                base_url=base_url,
+                api_key=api_key or "not-needed",
+                timeout=timeout,
+                max_retries=0,
             )
         self.client = client
         self.model = model
 
     def structured(
-        self, *, system: str, user: str, schema: type[T], history: Sequence[Turn] = ()
+        self,
+        *,
+        system: str,
+        user: str,
+        schema: type[T],
+        history: Sequence[Turn] = (),
+        max_tokens: int | None = None,
     ) -> T:
         try:
             response = self.client.chat.completions.create(
@@ -61,7 +72,7 @@ class OpenAICompatibleLLM:
                 },
                 # Classification-style calls: deterministic and short.
                 temperature=0,
-                max_tokens=2048,
+                max_tokens=max_tokens or 2048,
             )
         except Exception as exc:  # connection refused, timeout, model not loaded...
             raise LLMError(f"LLM call failed: {type(exc).__name__}: {exc}") from exc

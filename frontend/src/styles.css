@@ -285,6 +285,29 @@ pre {
   cursor: pointer;
 }
 
+.icon-button.rename {
+  font-size: 15px;
+  padding: 4px 4px;
+}
+
+.icon-button.rename:hover,
+.icon-button.rename:focus-visible {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.conversation-rename {
+  flex: 1;
+  min-width: 0;
+  margin: 4px;
+  padding: 7px 8px;
+  font: inherit;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  outline: none;
+  background: #fff;
+}
+
 .conversation-title {
   overflow: hidden;
   text-overflow: ellipsis;

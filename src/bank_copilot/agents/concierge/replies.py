@@ -30,6 +30,58 @@ TEXT: dict[str, dict[Language, str]] = {
             "genel soruları yanıtlayabilirim. Nasıl yardımcı olabilirim?"
         ),
     },
+    # What the assistant can and cannot do. Sent as-is without an LLM; with one, it is the
+    # REFERENCE the model answers capability questions from. Keep it true to the code.
+    "capabilities": {
+        "en": (
+            "What I can and can't do, by topic:\n"
+            "- Accounts: I can show your balances. I can't open or close accounts.\n"
+            "- Transactions and spending: I can list your 5 most recent transactions and "
+            "sum up your spending by category. I can't filter them by card or show older "
+            "ones.\n"
+            "- Transfers (EFT/FAST, SWIFT): I can show the transfers you sent or received "
+            "among your recent transactions, and answer general questions: how fast EFT/FAST "
+            "is, how long SWIFT takes and what transfers cost. I can't send money, make "
+            "transfers or pay bills.\n"
+            "- Cards: I can show your cards and their status, and freeze a lost or stolen "
+            "card after you confirm. I can't unfreeze a card, change limits or PINs, or order "
+            "a new card.\n"
+            "- General questions: IBAN, fees, working hours and branches.\n"
+            "- Not available: loans, and financial or investment advice.\n"
+            "For what I can't do, please use the mobile app or contact the bank."
+        ),
+        "tr": (
+            "Konulara göre yapabildiklerim ve yapamadıklarım:\n"
+            "- Hesaplar: Bakiyelerinizi gösterebilirim. Hesap açamam veya kapatamam.\n"
+            "- İşlemler ve harcamalar: Son 5 işleminizi listeleyebilir, harcamalarınızı "
+            "kategorilere göre özetleyebilirim. İşlemleri karta göre ayıramam, daha eski "
+            "işlemleri gösteremem.\n"
+            "- Havaleler (EFT/FAST, SWIFT): Son işlemleriniz arasındaki gönderdiğiniz ve "
+            "aldığınız havaleleri gösterebilir; EFT/FAST'in ne kadar hızlı olduğu, SWIFT'in "
+            "ne kadar sürdüğü ve havale ücretleri gibi genel soruları yanıtlayabilirim. Para "
+            "gönderemem, havale yapamam, fatura ödeyemem.\n"
+            "- Kartlar: Kartlarınızı ve durumlarını gösterebilir, kaybolan veya çalınan bir "
+            "kartı onayınızı aldıktan sonra dondurabilirim. Dondurmayı kaldıramam, limit veya "
+            "PIN değiştiremem, yeni kart isteyemem.\n"
+            "- Genel sorular: IBAN, ücretler, çalışma saatleri ve şubeler.\n"
+            "- Sunamadıklarım: kredi başvurusu, finansal veya yatırım tavsiyesi.\n"
+            "Yapamadıklarım için lütfen mobil uygulamayı kullanın veya bankayla iletişime "
+            "geçin."
+        ),
+    },
+    # A capability follow-up ("başka?") whose answer would repeat the previous one.
+    "capabilities_no_more": {
+        "en": (
+            "That's everything I can do on this topic. I can also help with your accounts, "
+            "transactions and spending, cards, and general questions such as fees and "
+            "branches."
+        ),
+        "tr": (
+            "Bu konuda yapabileceklerim bu kadar. Hesaplarınız, işlemleriniz ve "
+            "harcamalarınız, kartlarınız ve ücretler, şubeler gibi genel sorularla ilgili de "
+            "yardımcı olabilirim."
+        ),
+    },
     # General question, but no FAQ entry matched: say which topics are covered.
     "faq_topics": {
         "en": (
@@ -165,15 +217,52 @@ def guess_language(message: str) -> Language | None:
     return None
 
 
-def detect_language(message: str, history: Sequence[ChatTurn] = ()) -> Language:
-    """Language of the message; if unclear, of the customer's earlier messages; else en."""
+def detect_language(
+    message: str, history: Sequence[ChatTurn] = (), preferred: Language | None = None
+) -> Language:
+    """Language of the message; if unclear, of the customer's earlier messages; else the
+    customer's preferred language; else en."""
     guess = guess_language(message)
     if guess:
         return guess
     for turn in reversed(history):
         if turn.role == "user" and (guess := guess_language(turn.content)):
             return guess
-    return "en"
+    return preferred or "en"
+
+
+def repeats(reply: str, history: Sequence[ChatTurn], threshold: float = 0.75) -> bool:
+    """True if `reply` mostly says again what the assistant's previous reply said.
+
+    Measured as the share of the reply's words that were already in the previous reply,
+    so a reworded or re-ordered repeat is caught too (0.87 for a real repeat vs 0.35 for
+    a different topic in a live test).
+    """
+    previous = next((t.content for t in reversed(history) if t.role == "assistant"), None)
+    words = set(re.findall(r"\w+", reply.lower()))
+    if not previous or not words:
+        return False
+    return len(words & set(re.findall(r"\w+", previous.lower()))) / len(words) >= threshold
+
+
+# Phrases of a model talking to itself about the task. Thinking models sometimes write
+# their reasoning into the answer; a reply to a customer never contains these.
+REASONING_MARKERS = (
+    "the customer",
+    "the user",
+    "the draft",
+    "the reference",
+    "the instruction",
+    "i should",
+    "i must",
+    "i need to",
+    "thinking process",
+)
+_REASONING_RE = re.compile(r"\b(?:" + "|".join(map(re.escape, REASONING_MARKERS)) + r")\b")
+
+
+def leaks_reasoning(reply: str) -> bool:
+    return _REASONING_RE.search(reply.lower()) is not None
 
 
 # --- grounding --------------------------------------------------------------------------
@@ -186,9 +275,19 @@ def _numbers(value: str) -> set[str]:
     return {n if not n.isdigit() else (n.lstrip("0") or "0") for n in _NUMBER_RE.findall(value)}
 
 
+def _list_sizes(value: Any) -> set[str]:
+    # A reply may count things ("2 kartınız var"): the size of every list is a known fact.
+    if isinstance(value, list):
+        return {str(len(value))}.union(*(_list_sizes(v) for v in value))
+    if isinstance(value, dict):
+        return set().union(*(_list_sizes(v) for v in value.values()))
+    return set()
+
+
 def ungrounded_numbers(reply: str, sources: Sequence[Any]) -> set[str]:
     """Numbers in `reply` that appear in none of `sources` (the draft and tool results)."""
     known: set[str] = set()
     for source in sources:
         known |= _numbers(source if isinstance(source, str) else json.dumps(source, default=str))
+        known |= _list_sizes(source)
     return _numbers(reply) - known

@@ -114,6 +114,17 @@ export default function ChatScreen({ customerId, onSwitchCustomer, onUnauthorize
     setLoadingMessages(false);
   }
 
+  /** Renames a conversation; the list shows the server's (cleaned-up) title. */
+  async function renameConversation(conversation: Conversation, title: string) {
+    try {
+      const renamed = await api.renameConversation(customerId, conversation.id, title);
+      setConversations((prev) => prev?.map((c) => (c.id === renamed.id ? renamed : c)) ?? prev);
+    } catch (e) {
+      handleError(e);
+    }
+    void refreshConversations();
+  }
+
   async function deleteConversation(conversation: Conversation) {
     if (!window.confirm(`Delete "${conversation.title}"?`)) return;
     try {
@@ -200,6 +211,7 @@ export default function ChatScreen({ customerId, onSwitchCustomer, onUnauthorize
         activeId={activeId}
         onNewChat={newChat}
         onSelect={(id) => void selectConversation(id)}
+        onRename={(c, title) => void renameConversation(c, title)}
         onDelete={(c) => void deleteConversation(c)}
         onSwitchCustomer={onSwitchCustomer}
         onClose={() => setSidebarOpen(false)}

@@ -17,6 +17,7 @@ from bank_copilot.repositories import ConversationStore
 from bank_copilot.schemas import (
     Conversation,
     ConversationCreate,
+    ConversationRename,
     CustomerSummary,
     Message,
     MessageCreate,
@@ -50,6 +51,16 @@ def create_conversation(
 ) -> dict:
     title = ((body.title if body else None) or "").strip() or DEFAULT_TITLE
     return store.create_conversation(customer_id, title)
+
+
+@router.patch("/conversations/{conversation_id}", response_model=Conversation)
+def rename_conversation(
+    store: Store, customer_id: CustomerId, conversation_id: str, body: ConversationRename
+) -> dict:
+    conversation = store.rename_conversation(customer_id, conversation_id, body.title)
+    if conversation is None:
+        raise _not_found()
+    return conversation
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[Message])

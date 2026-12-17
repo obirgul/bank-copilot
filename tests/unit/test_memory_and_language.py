@@ -243,3 +243,131 @@ def test_conversation_history_is_sent_and_secrets_are_redacted(data):
         REDACTED,
         replies.text("security", "en"),
     ]
+
+
+# --- capabilities, counting and preferred language --------------------------------------
+
+
+def test_capabilities_offline_lists_can_and_cannot(assistant):
+    resp = assistant.handle(_req("havale ile ilgili neye yardımcı olabiliyorsun"))
+    assert resp.intent is Intent.CAPABILITIES
+    assert resp.reply == replies.text("capabilities", "tr")
+    assert "Para gönderemem" in resp.reply  # says what it cannot do, too
+
+
+def test_capabilities_are_given_to_the_llm_as_a_reference(data):
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "capabilities", "language": "tr"},
+            ReplyDraft: {"reply": "Havale yapamam ama EFT/FAST ve SWIFT sürelerini anlatabilirim."},
+        }
+    )
+    history = [("user", "havale ile ilgili neye yardımcı olabiliyorsun")]
+    resp = _assistant(data, llm).handle(_req("başka neler yapabiliyorsun", history=history))
+    writer_call = llm.calls[1]
+    assert writer_call["schema"] is ReplyDraft
+    assert "REFERENCE (the only source of facts)" in writer_call["user"]
+    assert writer_call["history"] == [{"role": "user", "content": history[0][1]}]
+    assert resp.reply.startswith("Havale yapamam")
+
+
+def test_counting_list_items_is_grounded(data):
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "card_status", "language": "tr"},
+            ReplyDraft: {"reply": "2 kartınız var: 4821 ve 9034, ikisi de aktif."},
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("kaç kartım var"))
+    assert resp.reply.startswith("2 kartınız var")
+    assert resp.warnings == []
+
+
+def test_unclear_message_uses_the_preferred_language(assistant):
+    resp = assistant.handle(
+        ChatRequest(customer_id="cust_002", message="test", preferred_language="tr")
+    )
+    assert resp.reply == replies.text("out_of_scope", "tr")
+
+
+def test_conversation_passes_the_customers_preferred_language(data):
+    llm = FakeLLM(by_schema={IntentClassification: {"intent": "greeting"}, ReplyDraft: echo_draft})
+    with TestClient(create_app(_assistant(data, llm), data)) as client:
+        headers = {"X-Customer-Id": "cust_002"}  # preferred_language: tr
+        conv = client.post("/api/conversations", headers=headers).json()
+        client.post(
+            f"/api/conversations/{conv['id']}/messages", json={"message": "test"}, headers=headers
+        )
+    assert "preferred language: tr" in llm.calls[0]["system"]
+
+
+def test_model_language_is_overridden_when_the_message_has_no_signal(data):
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "out_of_scope", "language": "en"},
+            ReplyDraft: echo_draft,
+        }
+    )
+    resp = _assistant(data, llm).handle(
+        ChatRequest(customer_id="cust_002", message="test", preferred_language="tr")
+    )
+    assert resp.reply == replies.text("out_of_scope", "tr")
+
+
+def test_repeated_capability_answer_becomes_no_more(data):
+    previous = (
+        "Havaleler konusunda: son işlemlerinizdeki havaleleri gösterebilirim. Para gönderemem."
+    )
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "capabilities", "language": "tr"},
+            ReplyDraft: {"reply": previous},
+        }
+    )
+    history = [("user", "havale ile ilgili neler yapabilirsin"), ("assistant", previous)]
+    resp = _assistant(data, llm).handle(_req("başka?", history=history))
+    assert resp.reply == replies.text("capabilities_no_more", "tr")
+    assert "reply_repeated" in resp.warnings
+
+
+def test_repeat_detection_catches_rewording_but_not_a_new_topic():
+    first = "Havaleler: son işlemlerinizdeki havaleleri gösterebilirim. Para gönderemem."
+    reworded = "Para gönderemem. Son işlemlerinizdeki havaleleri ise gösterebilirim."
+    cards = "Kartlarınızı gösterebilir, kaybolan bir kartı onayınızla dondurabilirim."
+    history = [ChatTurn(role="assistant", content=first)]
+    assert replies.repeats(reworded, history)
+    assert not replies.repeats(cards, history)
+    assert not replies.repeats(reworded, [])
+
+
+def test_reply_with_leaked_reasoning_falls_back_to_template(data):
+    leaked = "Kartlarınız aktif. The customer asks about cards, so I should list them."
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "card_status", "language": "tr"},
+            ReplyDraft: {"reply": leaked},
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("kartlarım"))
+    assert resp.reply.startswith("Kartlarınız:\n")
+    assert "reply_leaked_reasoning" in resp.warnings
+
+
+def test_llm_calls_are_capped(data):
+    llm = FakeLLM(by_schema={IntentClassification: {"intent": "greeting"}, ReplyDraft: echo_draft})
+    calls = []
+    original = llm.structured
+
+    def spy(**kwargs):
+        calls.append(kwargs.get("max_tokens"))
+        return original(**kwargs)
+
+    llm.structured = spy
+    _assistant(data, llm).handle(_req("hello"))
+    assert calls == [300, 800]
+
+
+def test_reasoning_markers_do_not_flag_normal_replies():
+    assert not replies.leaks_reasoning("Let me know if you need anything else.")
+    assert not replies.leaks_reasoning("If you need to freeze a card, tell me which one.")
+    assert replies.leaks_reasoning("Thinking Process: the customer wants cards")

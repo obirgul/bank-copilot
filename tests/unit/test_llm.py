@@ -17,7 +17,7 @@ def _assistant(data, llm):
 
 def echo_draft(user: str) -> dict:
     """Fake reply writer: returns the grounded draft unchanged."""
-    return {"reply": user.split("DRAFT reply (the only source of facts):\n", 1)[1]}
+    return {"reply": user.split("(the only source of facts):\n", 1)[1]}
 
 
 def fake_llm(intent_answer) -> FakeLLM:
@@ -153,6 +153,7 @@ def test_openai_compatible_request_shape():
     assert out.intent is Intent.CARD_STATUS
     kw = calls[0]
     assert kw["model"] == "qwen3-8b"
+    assert kw["max_tokens"] == 2048  # default; callers pass their own cap
     assert kw["messages"] == [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "are my cards ok"},
