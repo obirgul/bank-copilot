@@ -140,6 +140,7 @@ class ConciergeAgent:
                 result = self.account_agent.run(task)
             draft = replies.account_reply(result, language)
             facts = [result.summary, *(c.result for c in result.tool_calls)]
+            counts = replies.known_counts(result.tool_calls)
             response = ChatResponse(
                 reply=draft,
                 intent=intent,
@@ -151,7 +152,7 @@ class ConciergeAgent:
             )
         else:
             draft = self._answer_directly(intent, request.message, language, request.history)
-            facts = []
+            facts, counts = [], {}
             response = ChatResponse(
                 reply=draft, intent=intent, handled_by=[NAME], warnings=warnings
             )
@@ -162,7 +163,7 @@ class ConciergeAgent:
         if self.llm is not None and "intent_llm_fallback" not in warnings:
             with turn.stage("reply"):
                 response.reply = self.write_reply(
-                    request, language, draft, [draft, *facts], response.warnings, kind, turn
+                    request, language, draft, [draft, *facts], response.warnings, kind, turn, counts
                 )
         # Asked for more ("what else?", "and in Istanbul?") and the answer is the same as
         # last time: say there is nothing more instead of sending it again. A reply that
@@ -239,6 +240,7 @@ class ConciergeAgent:
         warnings: list[str],
         kind: str = "DRAFT reply",
         turn: _Turn | None = None,
+        counts: dict[str, set[str]] | None = None,
     ) -> str:
         """LLM rewrite of the grounded draft for this conversation; the draft on failure."""
         assert self.llm is not None
@@ -278,7 +280,7 @@ class ConciergeAgent:
             log.warning("LLM reply contains the model's own reasoning, using the template")
             warnings.append("reply_leaked_reasoning")
             return template
-        if unknown := replies.ungrounded_numbers(reply, sources):
+        if unknown := replies.ungrounded_numbers(reply, sources, counts):
             log.warning("LLM reply has numbers not in the facts %s, using the template", unknown)
             warnings.append("reply_ungrounded")
             return template

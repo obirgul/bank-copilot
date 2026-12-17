@@ -12,7 +12,7 @@ from bank_copilot.config import Settings
 from bank_copilot.llm import FakeLLM
 from bank_copilot.llm.base import build_messages
 from bank_copilot.orchestrator import build_assistant
-from bank_copilot.schemas import ChatRequest, ChatTurn, Intent
+from bank_copilot.schemas import ChatRequest, ChatTurn, Intent, ToolCall
 from tests.unit.test_llm import echo_draft
 
 
@@ -506,3 +506,61 @@ def test_partial_faq_reply_is_not_replaced_as_a_repeat(data):
     resp = _assistant(data, llm).handle(_req("istanbul şube çalışma saatleri", history=history))
     assert resp.reply == previous
     assert "reply_repeated" not in resp.warnings
+
+
+# --- Counts must match the list they count ----------------------------------------------
+
+CARDS = ToolCall(name="get_cards", result=[{"kind": "debit", "last4": "1177", "status": "active"}])
+TRANSACTIONS = ToolCall(
+    name="list_transactions",
+    result=[
+        {"date": "2026-12-09", "amount": "-310.00", "category": "shopping"},
+        {"date": "2026-12-04", "amount": "-45.90", "category": "dining"},
+    ],
+)
+
+
+def _check(reply, *calls):
+    calls = list(calls)
+    return replies.ungrounded_numbers(reply, [c.result for c in calls], replies.known_counts(calls))
+
+
+def test_card_count_must_be_the_number_of_cards():
+    # Seen live: one card, two transactions, and the reply said "2 kartınız var".
+    assert _check("2 kartınız var: 1177 ve başka bir kart.", CARDS, TRANSACTIONS) == {"2"}
+    assert _check("1 adet banka kartınız var: 1177.", CARDS, TRANSACTIONS) == set()
+    assert _check("2 işleminiz var.", CARDS, TRANSACTIONS) == set()
+
+
+def test_counts_of_a_subset_are_grounded():
+    assert _check("1 aktif kartınız var.", CARDS) == set()
+    assert _check("1 alışveriş harcamanız var.", TRANSACTIONS) == set()
+    assert _check("3 alışveriş harcamanız var.", TRANSACTIONS) == {"3"}
+
+
+def test_count_without_its_list_is_ungrounded():
+    # Transactions were not fetched: no transaction count is known.
+    assert _check("1 işleminiz var.", CARDS) == {"1"}
+
+
+def test_amounts_dates_and_card_digits_are_not_counts():
+    reply = "1177 ile biten kart: 2026-12-09 -310.00 EUR harcama, 1-3 iş günü."
+    assert _check(reply, CARDS, TRANSACTIONS) == {"1", "3"}  # "1-3" is not in the facts
+    assert _check("Card ending 1177, -45.90 EUR purchase.", CARDS, TRANSACTIONS) == set()
+
+
+def test_english_counts():
+    assert _check("You have 1 card and 2 transactions.", CARDS, TRANSACTIONS) == set()
+    assert _check("You have 2 cards.", CARDS, TRANSACTIONS) == {"2"}
+
+
+def test_wrong_card_count_falls_back_to_the_template(data):
+    llm = FakeLLM(
+        by_schema={
+            IntentClassification: {"intent": "card_status", "language": "tr"},
+            ReplyDraft: {"uncovered": "", "reply": "3 kartınız var: 4821 ve 9034."},
+        }
+    )
+    resp = _assistant(data, llm).handle(_req("kaç kartım var"))
+    assert resp.reply.startswith("Kartlarınız:")
+    assert "reply_ungrounded" in resp.warnings

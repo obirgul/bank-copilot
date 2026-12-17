@@ -13,7 +13,7 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-from bank_copilot.schemas import AccountResult, ChatTurn, Language
+from bank_copilot.schemas import AccountResult, ChatTurn, Language, ToolCall
 
 TEXT: dict[str, dict[Language, str]] = {
     "greeting": {
@@ -419,19 +419,69 @@ def _numbers(value: str) -> set[str]:
     return {n if not n.isdigit() else (n.lstrip("0") or "0") for n in _NUMBER_RE.findall(value)}
 
 
-def _list_sizes(value: Any) -> set[str]:
-    # A reply may count things ("2 kartınız var"): the size of every list is a known fact.
-    if isinstance(value, list):
-        return {str(len(value))}.union(*(_list_sizes(v) for v in value))
-    if isinstance(value, dict):
-        return set().union(*(_list_sizes(v) for v in value.values()))
-    return set()
+# What a reply may count, the words for it, the tool whose result lists it and the fields
+# a subset may be counted by ("1 aktif kart", "3 market harcaması").
+COUNTABLE: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "card": (r"kart|cards?", "get_cards", ("status", "kind")),
+    "account": (r"hesap|hesab|accounts?", "get_accounts", ("type", "currency")),
+    "transaction": (
+        r"işlem|harcama|hareket|transactions?|payments?|purchases?",
+        "list_transactions",
+        ("category", "currency"),
+    ),
+}
+
+# "2 kartınız", "1 adet banka kartı", "3 market harcaması", "5 transactions": a small
+# number, then at most one word, then the counted noun. Card digits (4) are never counts.
+_COUNT_RE = {
+    kind: re.compile(
+        rf"(?<![\d.,-])(\d{{1,3}})\s+(?:adet\s+|tane\s+)?(?:\w+\s+)?(?:{nouns})",
+        re.IGNORECASE,
+    )
+    for kind, (nouns, _tool, _fields) in COUNTABLE.items()
+}
 
 
-def ungrounded_numbers(reply: str, sources: Sequence[Any]) -> set[str]:
-    """Numbers in `reply` that appear in none of `sources` (the draft and tool results)."""
+def known_counts(tool_calls: Sequence[ToolCall]) -> dict[str, set[str]]:
+    """For each countable kind, the counts the tool results support.
+
+    The whole list, and every subset with the same value of one field (status, category,
+    ...). A kind whose tool was not called has no supported count at all.
+    """
+    counts: dict[str, set[str]] = {}
+    for kind, (_nouns, tool, fields) in COUNTABLE.items():
+        for call in tool_calls:
+            if call.name != tool or not isinstance(call.result, list):
+                continue
+            items = [i for i in call.result if isinstance(i, dict)]
+            found = counts.setdefault(kind, set())
+            found.add(str(len(items)))
+            for name in fields:
+                values = [i.get(name) for i in items]
+                found |= {str(values.count(v)) for v in set(values) if v is not None}
+    return counts
+
+
+def ungrounded_numbers(
+    reply: str, sources: Sequence[Any], counts: dict[str, set[str]] | None = None
+) -> set[str]:
+    """Numbers in `reply` that the facts do not support.
+
+    A number must appear in `sources` (the draft and tool results), except a count of
+    cards, accounts or transactions ("2 kartınız var"): that must be the size of that list
+    (or a subset of it, see `known_counts`), not any number that happens to be in the
+    facts. So two transactions do not make "2 kartınız" true.
+    """
+    counts = counts or {}
     known: set[str] = set()
     for source in sources:
         known |= _numbers(source if isinstance(source, str) else json.dumps(source, default=str))
-        known |= _list_sizes(source)
-    return _numbers(reply) - known
+    unknown = _numbers(reply) - known
+    for kind, pattern in _COUNT_RE.items():
+        for match in pattern.finditer(reply):
+            number = match.group(1).lstrip("0") or "0"
+            if number in counts.get(kind, set()):
+                unknown.discard(number)
+            else:
+                unknown.add(number)
+    return unknown
