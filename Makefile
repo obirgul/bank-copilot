@@ -5,7 +5,10 @@ PG_OWNER_URL ?= postgresql+psycopg://bank_copilot:bank_copilot_dev@localhost:543
 export MIGRATIONS_DATABASE_URL ?= $(PG_OWNER_URL)/bank_copilot
 export TEST_DATABASE_URL ?= $(PG_OWNER_URL)/bank_copilot_test
 
-.PHONY: install run test test-db lint db-up db-down migrate up down web-install web-dev web-build web-lint
+# Development stack: same services, code bind-mounted, API and UI reload on change.
+DEV_COMPOSE = docker compose -f docker-compose.yml -f docker-compose.dev.yml
+
+.PHONY: install run test test-db lint db-up db-down migrate up down dev dev-build dev-migrate dev-logs dev-down web-install web-dev web-build web-lint
 
 install:            ## create .venv and install the project with dev + llm extras
 	$(PY) -m venv .venv
@@ -39,6 +42,22 @@ up:                 ## full stack in Docker: db + migrations + API on :8000 + we
 	docker compose up -d --build --wait
 
 down: db-down
+
+dev:                ## dev stack: API :8000 (--reload) + Vite UI :5173 (hot reload), no rebuild on code change
+	$(DEV_COMPOSE) up -d --wait
+	@echo "UI http://localhost:5173  API http://localhost:8000/docs  (logs: make dev-logs)"
+
+dev-build:          ## rebuild the dev images (only after pyproject.toml or package.json changes)
+	$(DEV_COMPOSE) up -d --build --wait
+
+dev-migrate:        ## apply new migrations in the dev stack (mounted migrations/)
+	$(DEV_COMPOSE) run --rm migrate
+
+dev-logs:           ## follow API and UI logs of the dev stack
+	$(DEV_COMPOSE) logs -f api web
+
+dev-down:           ## stop the dev stack (data volume is kept)
+	$(DEV_COMPOSE) down
 
 web-install:        ## install the web UI's npm dependencies (needs Node.js)
 	npm --prefix frontend ci

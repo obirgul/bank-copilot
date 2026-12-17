@@ -200,6 +200,23 @@ make web-dev          # UI on http://localhost:5173, proxies /api to :8000 (anot
 With Docker, `make up` also builds the UI and serves it on http://localhost:5173
 (`WEB_PORT` to change), with nginx proxying `/api/` to the API container.
 
+### Development in Docker (no rebuild on code change)
+
+`docker-compose.dev.yml` runs the same stack with the code bind-mounted: the API runs
+`uvicorn --reload` on the mounted `src/`, and the UI runs the Vite dev server (hot reload)
+instead of the nginx build. No Node or Python setup on the host is needed.
+
+```bash
+make dev              # UI http://localhost:5173, API http://localhost:8000/docs
+make dev-logs         # follow API + UI logs
+make dev-migrate      # apply a new migration (migrations/ is mounted too)
+make dev-build        # only after pyproject.toml or frontend/package.json changes
+make dev-down
+```
+
+Settings such as `LLM_PROVIDER` / `LLM_BASE_URL` come from a local `.env` (see
+`.env.example`); with a model server on the Mac, use `host.docker.internal` in the URL.
+
 ## Roadmap
 
 1. **LLM in the Concierge** – intent classification with structured (JSON) output
