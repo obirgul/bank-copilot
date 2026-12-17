@@ -1,6 +1,10 @@
 import pytest
 
 from bank_copilot.agents.concierge import rules
+from bank_copilot.agents.concierge.agent import FAQ_TOPICS_REPLY, OUT_OF_SCOPE_REPLY
+from bank_copilot.config import Settings
+from bank_copilot.llm import FakeLLM
+from bank_copilot.orchestrator import build_assistant
 from bank_copilot.schemas import ChatRequest, Intent
 
 
@@ -15,6 +19,10 @@ from bank_copilot.schemas import ChatRequest, Intent
         ("Hi there", Intent.GREETING),
         ("What are the SWIFT fees?", Intent.GENERAL_FAQ),
         ("Bakiyem ne kadar?", Intent.BALANCE),
+        ("kalem kalem harcamalarımı getir", Intent.TRANSACTIONS),
+        ("kart harcamalarımla alakalı bilgi ver", Intent.SPENDING_SUMMARY),
+        ("hangi sorularına cevap verebiliyorsun", Intent.GREETING),
+        ("şube çalışma saatleri nedir", Intent.GENERAL_FAQ),
         ("Tell me a joke", Intent.OUT_OF_SCOPE),
     ],
 )
@@ -63,6 +71,30 @@ def test_faq_answer_comes_from_knowledge(assistant):
     )
     assert resp.intent is Intent.GENERAL_FAQ
     assert "1-3 business days" in resp.reply
+
+
+def test_faq_matches_turkish_keywords(assistant):
+    resp = assistant.handle(ChatRequest(customer_id="cust_002", message="en yakın şube nerede?"))
+    assert resp.intent is Intent.GENERAL_FAQ
+    assert "Branches & ATMs" in resp.reply
+
+
+def test_unmatched_faq_lists_topics_instead_of_asking_to_rephrase(data):
+    # The (fake) model says general_faq, but no FAQ keyword is in the message.
+    llm = FakeLLM({"intent": "general_faq"})
+    assistant = build_assistant(settings=Settings(llm_provider="none"), data=data, llm=llm)
+    resp = assistant.handle(
+        ChatRequest(customer_id="cust_002", message="hangi genel sorulara bakabiliyorsun")
+    )
+    assert resp.reply == FAQ_TOPICS_REPLY
+    assert "rephrase" not in resp.reply
+
+
+def test_out_of_scope_says_so_plainly(assistant):
+    resp = assistant.handle(ChatRequest(customer_id="cust_002", message="Tell me a joke"))
+    assert resp.intent is Intent.OUT_OF_SCOPE
+    assert resp.reply == OUT_OF_SCOPE_REPLY
+    assert "rephrase" not in resp.reply
 
 
 def test_tool_calls_are_audited_without_results(assistant, data):

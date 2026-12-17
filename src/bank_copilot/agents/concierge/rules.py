@@ -15,15 +15,43 @@ INTENT_KEYWORDS: list[tuple[Intent, tuple[str, ...]]] = [
         Intent.FREEZE_CARD,
         ("freeze", "block my card", "lost my card", "stolen", "dondur", "kayboldu"),
     ),
+    # Itemised requests ("kalem kalem harcamalarım") want the list, not the category totals.
+    (Intent.TRANSACTIONS, ("kalem kalem", "tek tek", "itemi", "one by one")),
     (Intent.SPENDING_SUMMARY, ("spending", "spent", "spend", "harcama")),
     (Intent.TRANSACTIONS, ("transaction", "history", "statement", "hareket", "işlem")),
     (Intent.CARD_STATUS, ("card", "kart")),
     (Intent.BALANCE, ("balance", "how much money", "bakiye")),
     (
         Intent.GENERAL_FAQ,
-        ("iban", "fee", "opening hours", "working hours", "eft", "swift", "branch"),
+        (
+            "iban",
+            "fee",
+            "opening hours",
+            "working hours",
+            "eft",
+            "swift",
+            "branch",
+            "ücret",
+            "masraf",
+            "havale",
+            "yurt dışı",
+            "şube",
+            "çalışma saat",
+        ),
     ),
-    (Intent.GREETING, ("hello", "hi", "hey", "merhaba", "selam")),
+    (
+        Intent.GREETING,
+        (
+            "hello",
+            "hi",
+            "hey",
+            "merhaba",
+            "selam",
+            "what can you",
+            "neler yapabil",
+            "cevap verebil",
+        ),
+    ),
 ]
 
 # Very small guardrail: customers must never share full card numbers, PINs or passwords.

@@ -32,10 +32,10 @@
   ],
   "faq_entries": [
     {"topic": "iban", "language": "en", "keywords": ["iban"], "answer": "Your IBAN is shown (masked) under each account. Ask me for your balance to see them."},
-    {"topic": "fees", "language": "en", "keywords": ["fee", "fees"], "answer": "Transfers between your own accounts are free. Other fees depend on your package."},
-    {"topic": "eft", "language": "en", "keywords": ["eft", "fast"], "answer": "Domestic transfers (EFT/FAST) are processed instantly up to the FAST limit."},
-    {"topic": "swift", "language": "en", "keywords": ["swift"], "answer": "International SWIFT transfers usually arrive in 1-3 business days."},
-    {"topic": "hours", "language": "en", "keywords": ["hours"], "answer": "Digital banking is available 24/7. Branch hours vary by location."},
-    {"topic": "branch", "language": "en", "keywords": ["branch"], "answer": "You can find the nearest branch in the mobile app under 'Branches & ATMs'."}
+    {"topic": "fees", "language": "en", "keywords": ["fee", "fees", "ücret", "masraf", "komisyon"], "answer": "Transfers between your own accounts are free. Other fees depend on your package."},
+    {"topic": "eft", "language": "en", "keywords": ["eft", "fast", "havale"], "answer": "Domestic transfers (EFT/FAST) are processed instantly up to the FAST limit."},
+    {"topic": "swift", "language": "en", "keywords": ["swift", "yurt dışı", "yurtdışı"], "answer": "International SWIFT transfers usually arrive in 1-3 business days."},
+    {"topic": "hours", "language": "en", "keywords": ["hours", "çalışma saat", "mesai"], "answer": "Digital banking is available 24/7. Branch hours vary by location."},
+    {"topic": "branch", "language": "en", "keywords": ["branch", "şube"], "answer": "You can find the nearest branch in the mobile app under 'Branches & ATMs'."}
   ]
 }

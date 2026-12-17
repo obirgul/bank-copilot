@@ -35,11 +35,21 @@ log = logging.getLogger(__name__)
 
 GREETING_REPLY = (
     "Hello! I can show your balances, recent transactions, spending by category "
-    "and card status, or freeze a card. How can I help?"
+    "and card status, or freeze a card. I can also answer general questions about "
+    "IBAN, fees, transfers (EFT/FAST, SWIFT), working hours and branches. "
+    "How can I help?"
 )
-FALLBACK_REPLY = (
-    "I can help with balances, transactions, spending, cards and general banking "
-    "questions. Could you rephrase your request?"
+# General question, but no FAQ entry matched: say which topics are covered.
+FAQ_TOPICS_REPLY = (
+    "I can answer general questions about IBAN, fees, domestic transfers (EFT/FAST), "
+    "international transfers (SWIFT), working hours and branches. "
+    "Which one would you like to know about?"
+)
+# Outside what the assistant does: say so plainly instead of asking to rephrase.
+OUT_OF_SCOPE_REPLY = (
+    "Sorry, I can't help with that. I can help with your balances, transactions, "
+    "spending and cards, and with general banking questions such as fees, transfers "
+    "and branches."
 )
 SECURITY_REPLY = (
     "For your security, please never share card numbers, PINs, passwords or "
@@ -115,7 +125,13 @@ class ConciergeAgent:
         if intent is Intent.GENERAL_FAQ:
             text = message.lower()
             with self.data.knowledge() as knowledge:
-                for entry in knowledge.faq_entries():
-                    if any(re.search(rf"\b{re.escape(k)}", text) for k in entry.keywords):
-                        return entry.answer
-        return FALLBACK_REPLY
+                entries = knowledge.faq_entries()
+            # The most specific (longest) matching keyword wins, so "yurt dışı havale"
+            # answers SWIFT rather than EFT ("havale"), whatever order the entries have.
+            best, best_len = None, 0
+            for entry in entries:
+                for k in entry.keywords:
+                    if len(k) > best_len and re.search(rf"\b{re.escape(k)}", text):
+                        best, best_len = entry, len(k)
+            return best.answer if best else FAQ_TOPICS_REPLY
+        return OUT_OF_SCOPE_REPLY

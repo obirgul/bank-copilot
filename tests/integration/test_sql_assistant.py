@@ -64,3 +64,12 @@ def test_faq_from_postgres(sql_data):
     )
     assert resp.handled_by == ["concierge"]
     assert "1-3 business days" in resp.reply
+
+
+def test_faq_turkish_keywords_from_postgres(sql_data):
+    # Migration 0005 adds Turkish keywords to the seeded FAQ entries.
+    resp = _assistant(sql_data).handle(
+        ChatRequest(customer_id="cust_002", message="yurt dışı havale ne kadar sürer?")
+    )
+    assert resp.handled_by == ["concierge"]
+    assert "1-3 business days" in resp.reply
