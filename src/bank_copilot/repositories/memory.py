@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import copy
 import json
+import threading
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -75,10 +78,126 @@ class MemoryKnowledgeRepository:
         ]
 
 
+class MemoryConversationStore:
+    """Chat history in process memory (lost on restart). Customers come from the fixture.
+
+    Every lookup checks the owning customer, like the `customer_isolation` policy does in
+    PostgreSQL. A lock keeps it safe under FastAPI's thread pool.
+    """
+
+    _CUSTOMER_FIELDS = ("id", "segment", "preferred_language", "status")
+
+    def __init__(self, data: dict[str, Any]):
+        self._data = data
+        self._conversations: dict[str, dict[str, Any]] = {}
+        self._messages: dict[str, list[dict[str, Any]]] = {}
+        self._lock = threading.Lock()
+        self._last_ts = datetime.min.replace(tzinfo=UTC)
+
+    def _now(self) -> datetime:
+        # Strictly increasing, so ordering is stable even within one clock tick.
+        now = datetime.now(UTC)
+        self._last_ts = max(now, self._last_ts + timedelta(microseconds=1))
+        return self._last_ts
+
+    def _owned(self, customer_id: str, conversation_id: str) -> dict[str, Any] | None:
+        conv = self._conversations.get(conversation_id)
+        return conv if conv is not None and conv["customer_id"] == customer_id else None
+
+    def list_customers(self) -> list[dict[str, Any]]:
+        return [
+            {"status": "active", **{k: c[k] for k in self._CUSTOMER_FIELDS if k in c}}
+            for c in sorted(self._data["customers"], key=lambda c: c["id"])
+        ]
+
+    def get_customer(self, customer_id: str) -> dict[str, Any] | None:
+        return next((c for c in self.list_customers() if c["id"] == customer_id), None)
+
+    def list_conversations(self, customer_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = [
+                dict(c) for c in self._conversations.values() if c["customer_id"] == customer_id
+            ]
+        return sorted(rows, key=lambda c: c["updated_at"], reverse=True)
+
+    def create_conversation(self, customer_id: str, title: str) -> dict[str, Any]:
+        with self._lock:
+            now = self._now()
+            conv = {
+                "id": str(uuid.uuid4()),
+                "customer_id": customer_id,
+                "title": title,
+                "created_at": now,
+                "updated_at": now,
+            }
+            self._conversations[conv["id"]] = conv
+            self._messages[conv["id"]] = []
+            return dict(conv)
+
+    def get_conversation(self, customer_id: str, conversation_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            conv = self._owned(customer_id, conversation_id)
+            return dict(conv) if conv else None
+
+    def rename_conversation(
+        self, customer_id: str, conversation_id: str, title: str
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            conv = self._owned(customer_id, conversation_id)
+            if conv is None:
+                return None
+            conv["title"] = title
+            conv["updated_at"] = self._now()
+            return dict(conv)
+
+    def delete_conversation(self, customer_id: str, conversation_id: str) -> bool:
+        with self._lock:
+            if self._owned(customer_id, conversation_id) is None:
+                return False
+            del self._conversations[conversation_id]
+            del self._messages[conversation_id]
+            return True
+
+    def list_messages(self, customer_id: str, conversation_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            if self._owned(customer_id, conversation_id) is None:
+                return []
+            return [copy.deepcopy(m) for m in self._messages[conversation_id]]
+
+    def add_message(
+        self,
+        customer_id: str,
+        conversation_id: str,
+        role: str,
+        content: str,
+        intent: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        if role not in ("user", "assistant"):
+            raise ValueError(f"invalid message role: {role!r}")
+        with self._lock:
+            conv = self._owned(customer_id, conversation_id)
+            if conv is None:
+                return None
+            msg = {
+                "id": str(uuid.uuid4()),
+                "conversation_id": conversation_id,
+                "role": role,
+                "content": content,
+                "intent": intent,
+                "meta": copy.deepcopy(meta or {}),
+                "created_at": self._now(),
+            }
+            self._messages[conversation_id].append(msg)
+            conv["updated_at"] = msg["created_at"]
+            return copy.deepcopy(msg)
+
+
 class MemoryDataAccess:
     def __init__(self, data: dict[str, Any]):
         self._data = data
         self.audit = MemoryAuditLog()
+        self._conversations = MemoryConversationStore(data)
 
     @classmethod
     def from_file(cls, path: Path) -> MemoryDataAccess:
@@ -93,3 +212,6 @@ class MemoryDataAccess:
     @contextmanager
     def knowledge(self) -> Iterator[MemoryKnowledgeRepository]:
         yield MemoryKnowledgeRepository(self._data)
+
+    def conversations(self) -> MemoryConversationStore:
+        return self._conversations

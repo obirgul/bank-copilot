@@ -8,6 +8,8 @@ is already restricted to what that agent may see:
   row-level security pinned to that customer.
 - `knowledge()`: the Concierge's view: public FAQ content only, no customer data
   (`bc_concierge` role).
+- `conversations()`: stored chat history for the UI (`bc_conversation` role). Every
+  method takes the customer it acts for; rows of other customers are invisible.
 
 Two implementations: `memory` (JSON fixture, offline tests/demo) and `sql` (PostgreSQL).
 Records cross this boundary as plain dicts/dataclasses, never ORM objects, so the agent
@@ -66,16 +68,65 @@ class AccountScope:
     audit: AuditLog
 
 
+class ConversationStore(Protocol):
+    """Chat history, one customer at a time. Each method is its own unit of work.
+
+    Records are plain dicts with JSON-serialisable values:
+    - customer:     {id, segment, preferred_language, status}  (never PII)
+    - conversation: {id, customer_id, title, created_at, updated_at}
+    - message:      {id, conversation_id, role, content, intent, meta, created_at}
+    Ids are strings, timestamps timezone-aware datetimes. A conversation that does not
+    exist and one that belongs to another customer look the same (None / False / []).
+    """
+
+    def list_customers(self) -> list[dict[str, Any]]: ...
+
+    def get_customer(self, customer_id: str) -> dict[str, Any] | None: ...
+
+    def list_conversations(self, customer_id: str) -> list[dict[str, Any]]:
+        """Newest activity first (updated_at desc)."""
+        ...
+
+    def create_conversation(self, customer_id: str, title: str) -> dict[str, Any]: ...
+
+    def get_conversation(self, customer_id: str, conversation_id: str) -> dict[str, Any] | None: ...
+
+    def rename_conversation(
+        self, customer_id: str, conversation_id: str, title: str
+    ) -> dict[str, Any] | None: ...
+
+    def delete_conversation(self, customer_id: str, conversation_id: str) -> bool: ...
+
+    def list_messages(self, customer_id: str, conversation_id: str) -> list[dict[str, Any]]:
+        """Oldest first (created_at asc)."""
+        ...
+
+    def add_message(
+        self,
+        customer_id: str,
+        conversation_id: str,
+        role: str,
+        content: str,
+        intent: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """Append a message and bump the conversation's updated_at. None if not found."""
+        ...
+
+
 class DataAccess(Protocol):
     def account_scope(self, customer_id: str) -> AbstractContextManager[AccountScope]: ...
 
     def knowledge(self) -> AbstractContextManager[KnowledgeRepository]: ...
+
+    def conversations(self) -> ConversationStore: ...
 
 
 __all__ = [
     "AccountScope",
     "AuditLog",
     "BankRepository",
+    "ConversationStore",
     "DataAccess",
     "FaqEntry",
     "KnowledgeRepository",

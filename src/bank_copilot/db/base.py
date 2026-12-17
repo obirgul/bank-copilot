@@ -26,3 +26,4 @@ class Schema:
     BANKING = "banking"  # accounts, cards, transactions
     KNOWLEDGE = "knowledge"  # public content (FAQ)
     AUDIT = "audit"  # append-only logs
+    CONVERSATION = "conversation"  # stored chat history

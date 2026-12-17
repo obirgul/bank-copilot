@@ -28,7 +28,13 @@ if not url:
 config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 
 target_metadata = Base.metadata
-OWN_SCHEMAS = {Schema.CUSTOMER, Schema.BANKING, Schema.KNOWLEDGE, Schema.AUDIT}
+OWN_SCHEMAS = {
+    Schema.CUSTOMER,
+    Schema.BANKING,
+    Schema.KNOWLEDGE,
+    Schema.AUDIT,
+    Schema.CONVERSATION,
+}
 
 
 def include_name(name, type_, parent_names):

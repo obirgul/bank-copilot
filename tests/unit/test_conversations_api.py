@@ -1,0 +1,160 @@
+"""Chat-history endpoints (/api/*) over the in-memory backend."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from bank_copilot.api import create_app
+from bank_copilot.chat_history import title_from_message
+
+A = {"X-Customer-Id": "cust_001"}
+B = {"X-Customer-Id": "cust_002"}
+
+
+@pytest.fixture
+def client(assistant, data):
+    with TestClient(create_app(assistant, data)) as c:
+        yield c
+
+
+def _create(client, headers=A, **body):
+    resp = client.post("/api/conversations", json=body, headers=headers)
+    assert resp.status_code == 201
+    return resp.json()
+
+
+def test_customers_list_needs_no_header_and_has_no_pii(client):
+    resp = client.get("/api/customers")
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {"id": "cust_001", "segment": "retail", "preferred_language": "en"},
+        {"id": "cust_002", "segment": "retail", "preferred_language": "tr"},
+    ]
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Customer-Id": ""}, {"X-Customer-Id": "cust_999"}])
+def test_identity_is_required(client, headers):
+    assert client.get("/api/conversations", headers=headers).status_code == 401
+    assert client.post("/api/conversations", json={}, headers=headers).status_code == 401
+
+
+def test_create_and_list_conversations(client):
+    first = _create(client)
+    assert first["title"] == "New chat"
+    assert set(first) == {"id", "title", "created_at", "updated_at"}
+    second = _create(client, title="Card questions")
+    assert second["title"] == "Card questions"
+
+    listed = client.get("/api/conversations", headers=A).json()
+    assert [c["id"] for c in listed] == [second["id"], first["id"]]  # updated_at desc
+    assert client.get("/api/conversations", headers=B).json() == []
+
+
+def test_create_without_body(client):
+    resp = client.post("/api/conversations", headers=A)
+    assert resp.status_code == 201
+    assert resp.json()["title"] == "New chat"
+
+
+def test_send_message_stores_both_sides_and_sets_title(client):
+    conv = _create(client)
+    resp = client.post(
+        f"/api/conversations/{conv['id']}/messages",
+        json={"message": "What is my balance?"},
+        headers=A,
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    user, bot, chat = body["user_message"], body["assistant_message"], body["response"]
+    assert user["role"] == "user" and user["content"] == "What is my balance?"
+    assert user["conversation_id"] == conv["id"] and user["intent"] is None
+    assert bot["role"] == "assistant" and bot["content"] == chat["reply"]
+    assert bot["intent"] == chat["intent"] == "balance"
+    assert bot["meta"]["handled_by"] == ["concierge", "account"]
+    assert set(bot["meta"]) == {"tool_calls", "warnings", "needs_confirmation", "handled_by"}
+    assert "18450.75" in bot["content"]
+
+    messages = client.get(f"/api/conversations/{conv['id']}/messages", headers=A).json()
+    assert [m["id"] for m in messages] == [user["id"], bot["id"]]  # created_at asc
+
+    listed = client.get("/api/conversations", headers=A).json()
+    assert listed[0]["title"] == "What is my balance?"
+    assert listed[0]["updated_at"] > conv["updated_at"]
+
+
+def test_title_is_set_only_once(client):
+    conv = _create(client)
+    url = f"/api/conversations/{conv['id']}/messages"
+    client.post(url, json={"message": "hello"}, headers=A)
+    client.post(url, json={"message": "show my cards"}, headers=A)
+    assert client.get("/api/conversations", headers=A).json()[0]["title"] == "hello"
+    assert len(client.get(url, headers=A).json()) == 4
+
+
+def test_custom_title_is_kept(client):
+    conv = _create(client, title="Mine")
+    client.post(f"/api/conversations/{conv['id']}/messages", json={"message": "hi"}, headers=A)
+    assert client.get("/api/conversations", headers=A).json()[0]["title"] == "Mine"
+
+
+def test_sending_bumps_conversation_to_top(client):
+    old = _create(client)
+    _create(client)
+    client.post(f"/api/conversations/{old['id']}/messages", json={"message": "hi"}, headers=A)
+    assert client.get("/api/conversations", headers=A).json()[0]["id"] == old["id"]
+
+
+def test_confirm_flag_reaches_the_assistant(client):
+    conv = _create(client)
+    url = f"/api/conversations/{conv['id']}/messages"
+    msg = "Please freeze my credit card ending 9034"
+    first = client.post(url, json={"message": msg}, headers=A).json()
+    assert first["assistant_message"]["meta"]["needs_confirmation"] is True
+    second = client.post(url, json={"message": msg, "confirm": True}, headers=A).json()
+    assert second["response"]["needs_confirmation"] is False
+
+
+def test_message_validation(client):
+    conv = _create(client)
+    url = f"/api/conversations/{conv['id']}/messages"
+    assert client.post(url, json={"message": ""}, headers=A).status_code == 422
+    assert client.post(url, json={"message": "x" * 2001}, headers=A).status_code == 422
+
+
+def test_other_customers_conversation_is_not_found(client):
+    conv = _create(client, headers=A)
+    url = f"/api/conversations/{conv['id']}"
+    assert client.get(f"{url}/messages", headers=B).status_code == 404
+    resp = client.post(f"{url}/messages", json={"message": "hi"}, headers=B)
+    assert resp.status_code == 404
+    assert client.delete(url, headers=B).status_code == 404
+    # Untouched for the owner.
+    assert client.get(f"{url}/messages", headers=A).json() == []
+
+
+@pytest.mark.parametrize("conv_id", ["not-a-uuid", "00000000-0000-0000-0000-000000000000"])
+def test_unknown_conversation_is_not_found(client, conv_id):
+    assert client.get(f"/api/conversations/{conv_id}/messages", headers=A).status_code == 404
+    assert client.delete(f"/api/conversations/{conv_id}", headers=A).status_code == 404
+
+
+def test_delete_conversation(client):
+    conv = _create(client)
+    url = f"/api/conversations/{conv['id']}"
+    client.post(f"{url}/messages", json={"message": "hi"}, headers=A)
+    resp = client.delete(url, headers=A)
+    assert resp.status_code == 204 and resp.content == b""
+    assert client.get("/api/conversations", headers=A).json() == []
+    assert client.get(f"{url}/messages", headers=A).status_code == 404
+
+
+def test_legacy_chat_endpoint_does_not_store_history(client):
+    client.post("/chat", json={"customer_id": "cust_001", "message": "hi"})
+    assert client.get("/api/conversations", headers=A).json() == []
+
+
+def test_title_from_message():
+    assert title_from_message("  hello \n world ") == "hello world"
+    long = title_from_message("a" * 100)
+    assert len(long) == 60 and long.endswith("…")

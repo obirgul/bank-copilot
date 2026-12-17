@@ -1,0 +1,87 @@
+"""Chat history for the UI: customer picker, conversations, messages.
+
+Identity comes only from `get_customer_id` (header stand-in for auth). A conversation of
+another customer is reported as 404, the same as one that does not exist.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+
+from bank_copilot.agents import ConciergeAgent
+from bank_copilot.api.deps import get_assistant, get_conversation_store, get_customer_id
+from bank_copilot.chat_history import DEFAULT_TITLE, ConversationNotFound, send_message
+from bank_copilot.repositories import ConversationStore
+from bank_copilot.schemas import (
+    Conversation,
+    ConversationCreate,
+    CustomerSummary,
+    Message,
+    MessageCreate,
+    MessageExchange,
+)
+
+router = APIRouter(prefix="/api", tags=["conversations"])
+
+Store = Annotated[ConversationStore, Depends(get_conversation_store)]
+CustomerId = Annotated[str, Depends(get_customer_id)]
+
+
+def _not_found() -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
+
+
+@router.get("/customers", response_model=list[CustomerSummary])
+def list_customers(store: Store) -> list[dict]:
+    # Demo customer picker; needs no identity. No PII is returned.
+    return store.list_customers()
+
+
+@router.get("/conversations", response_model=list[Conversation])
+def list_conversations(store: Store, customer_id: CustomerId) -> list[dict]:
+    return store.list_conversations(customer_id)
+
+
+@router.post("/conversations", response_model=Conversation, status_code=status.HTTP_201_CREATED)
+def create_conversation(
+    store: Store, customer_id: CustomerId, body: ConversationCreate | None = None
+) -> dict:
+    title = ((body.title if body else None) or "").strip() or DEFAULT_TITLE
+    return store.create_conversation(customer_id, title)
+
+
+@router.get("/conversations/{conversation_id}/messages", response_model=list[Message])
+def list_messages(store: Store, customer_id: CustomerId, conversation_id: str) -> list[dict]:
+    if store.get_conversation(customer_id, conversation_id) is None:
+        raise _not_found()
+    return store.list_messages(customer_id, conversation_id)
+
+
+@router.post("/conversations/{conversation_id}/messages", response_model=MessageExchange)
+def post_message(
+    store: Store,
+    customer_id: CustomerId,
+    assistant: Annotated[ConciergeAgent, Depends(get_assistant)],
+    conversation_id: str,
+    body: MessageCreate,
+) -> MessageExchange:
+    try:
+        exchange = send_message(
+            store, assistant, customer_id, conversation_id, body.message, body.confirm
+        )
+    except ConversationNotFound:
+        raise _not_found() from None
+    return MessageExchange(
+        user_message=Message.model_validate(exchange.user_message),
+        assistant_message=Message.model_validate(exchange.assistant_message),
+        response=exchange.response,
+    )
+
+
+@router.delete("/conversations/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_conversation(store: Store, customer_id: CustomerId, conversation_id: str) -> Response:
+    if not store.delete_conversation(customer_id, conversation_id):
+        raise _not_found()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -5,9 +5,9 @@ from bank_copilot.api import create_app
 
 
 @pytest.fixture
-def client(assistant):
-    # `with` runs the app lifespan; the offline assistant is injected.
-    with TestClient(create_app(assistant)) as c:
+def client(assistant, data):
+    # `with` runs the app lifespan; the offline assistant and its data are injected.
+    with TestClient(create_app(assistant, data)) as c:
         yield c
 
 

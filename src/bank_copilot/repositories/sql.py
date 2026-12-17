@@ -7,15 +7,24 @@ guarantee comes from the database: agent roles, column grants and row-level secu
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from sqlalchemy import Engine, select, text, update
+from sqlalchemy import Engine, delete, func, insert, select, text, update
 from sqlalchemy.orm import Session
 
 from bank_copilot.db import AgentRole, AgentSessions
-from bank_copilot.db.models import Account, Card, Customer, FaqEntry, Transaction
+from bank_copilot.db.models import (
+    Account,
+    Card,
+    Conversation,
+    Customer,
+    FaqEntry,
+    Message,
+    Transaction,
+)
 from bank_copilot.repositories.base import AccountScope, ToolCallRecord
 from bank_copilot.repositories.base import FaqEntry as FaqRecord
 
@@ -125,9 +134,177 @@ class SqlKnowledgeRepository:
         ]
 
 
+def _uuid(value: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(value)
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+_CONVERSATION_COLS = (
+    Conversation.id,
+    Conversation.customer_id,
+    Conversation.title,
+    Conversation.created_at,
+    Conversation.updated_at,
+)
+_MESSAGE_COLS = (
+    Message.id,
+    Message.conversation_id,
+    Message.role,
+    Message.content,
+    Message.intent,
+    Message.meta,
+    Message.created_at,
+)
+
+
+def _record(row) -> dict[str, Any]:
+    out = row._asdict()
+    for key in ("id", "conversation_id"):
+        if key in out:
+            out[key] = str(out[key])
+    return out
+
+
+class SqlConversationStore:
+    """Chat history in the `conversation` schema, as role `bc_conversation`.
+
+    Each method is one transaction pinned to the customer (row-level security), so the
+    explicit customer filters below are for clarity and index use, not the guarantee.
+    The customer list comes from the `customer.customer_directory` view (no PII).
+    """
+
+    _DIRECTORY = "SELECT id, segment, preferred_language, status FROM customer.customer_directory"
+
+    def __init__(self, sessions: AgentSessions):
+        self.sessions = sessions
+
+    def _open(self, customer_id: str | None = None):
+        return self.sessions.open(AgentRole.CONVERSATION, customer_id)
+
+    def list_customers(self) -> list[dict[str, Any]]:
+        with self._open() as s:
+            return [r._asdict() for r in s.execute(text(f"{self._DIRECTORY} ORDER BY id"))]
+
+    def get_customer(self, customer_id: str) -> dict[str, Any] | None:
+        with self._open() as s:
+            row = s.execute(text(f"{self._DIRECTORY} WHERE id = :id"), {"id": customer_id}).first()
+            return row._asdict() if row else None
+
+    def list_conversations(self, customer_id: str) -> list[dict[str, Any]]:
+        stmt = (
+            select(*_CONVERSATION_COLS)
+            .where(Conversation.customer_id == customer_id)
+            .order_by(Conversation.updated_at.desc(), Conversation.created_at.desc())
+        )
+        with self._open(customer_id) as s:
+            return [_record(r) for r in s.execute(stmt)]
+
+    def create_conversation(self, customer_id: str, title: str) -> dict[str, Any]:
+        stmt = (
+            insert(Conversation)
+            .values(customer_id=customer_id, title=title)
+            .returning(*_CONVERSATION_COLS)
+        )
+        with self._open(customer_id) as s:
+            return _record(s.execute(stmt).one())
+
+    def get_conversation(self, customer_id: str, conversation_id: str) -> dict[str, Any] | None:
+        conv_id = _uuid(conversation_id)
+        if conv_id is None:
+            return None
+        stmt = select(*_CONVERSATION_COLS).where(
+            Conversation.id == conv_id, Conversation.customer_id == customer_id
+        )
+        with self._open(customer_id) as s:
+            row = s.execute(stmt).first()
+            return _record(row) if row else None
+
+    def rename_conversation(
+        self, customer_id: str, conversation_id: str, title: str
+    ) -> dict[str, Any] | None:
+        conv_id = _uuid(conversation_id)
+        if conv_id is None:
+            return None
+        stmt = (
+            update(Conversation)
+            .where(Conversation.id == conv_id, Conversation.customer_id == customer_id)
+            .values(title=title, updated_at=func.now())
+            .returning(*_CONVERSATION_COLS)
+        )
+        with self._open(customer_id) as s:
+            row = s.execute(stmt).first()
+            return _record(row) if row else None
+
+    def delete_conversation(self, customer_id: str, conversation_id: str) -> bool:
+        conv_id = _uuid(conversation_id)
+        if conv_id is None:
+            return False
+        stmt = (
+            delete(Conversation)
+            .where(Conversation.id == conv_id, Conversation.customer_id == customer_id)
+            .returning(Conversation.id)
+        )
+        with self._open(customer_id) as s:
+            return s.execute(stmt).first() is not None  # messages go by ON DELETE CASCADE
+
+    def list_messages(self, customer_id: str, conversation_id: str) -> list[dict[str, Any]]:
+        conv_id = _uuid(conversation_id)
+        if conv_id is None:
+            return []
+        stmt = (
+            select(*_MESSAGE_COLS)
+            .where(Message.conversation_id == conv_id, Message.customer_id == customer_id)
+            .order_by(Message.created_at, Message.id)
+        )
+        with self._open(customer_id) as s:
+            return [_record(r) for r in s.execute(stmt)]
+
+    def add_message(
+        self,
+        customer_id: str,
+        conversation_id: str,
+        role: str,
+        content: str,
+        intent: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        if role not in ("user", "assistant"):
+            raise ValueError(f"invalid message role: {role!r}")
+        conv_id = _uuid(conversation_id)
+        if conv_id is None:
+            return None
+        bump = (
+            update(Conversation)
+            .where(Conversation.id == conv_id, Conversation.customer_id == customer_id)
+            .values(updated_at=func.now())
+            .returning(Conversation.id)
+        )
+        stmt = (
+            insert(Message)
+            .values(
+                conversation_id=conv_id,
+                customer_id=customer_id,
+                role=role,
+                content=content,
+                intent=intent,
+                meta=meta or {},
+                # clock_timestamp(), not now(): distinct times within one transaction.
+                created_at=func.clock_timestamp(),
+            )
+            .returning(*_MESSAGE_COLS)
+        )
+        with self._open(customer_id) as s:
+            if s.execute(bump).first() is None:
+                return None  # not found or another customer's conversation
+            return _record(s.execute(stmt).one())
+
+
 class SqlDataAccess:
     def __init__(self, engine: Engine):
         self.sessions = AgentSessions(engine)
+        self._conversations = SqlConversationStore(self.sessions)
 
     @contextmanager
     def account_scope(self, customer_id: str) -> Iterator[AccountScope]:
@@ -138,3 +315,6 @@ class SqlDataAccess:
     def knowledge(self) -> Iterator[SqlKnowledgeRepository]:
         with self.sessions.open(AgentRole.CONCIERGE) as session:
             yield SqlKnowledgeRepository(session)
+
+    def conversations(self) -> SqlConversationStore:
+        return self._conversations

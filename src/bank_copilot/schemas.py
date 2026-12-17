@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -71,3 +72,50 @@ class ChatResponse(BaseModel):
     tool_calls: list[ToolCall] = Field(default_factory=list)
     needs_confirmation: bool = False
     warnings: list[str] = Field(default_factory=list)
+
+
+# --- Chat history (HTTP contract of /api/*) -------------------------------------------------
+
+
+class CustomerSummary(BaseModel):
+    """Customer picker entry. No PII: id, segment and language only."""
+
+    id: str
+    segment: str
+    preferred_language: str
+
+
+class Conversation(BaseModel):
+    id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class Message(BaseModel):
+    id: str
+    conversation_id: str
+    role: Literal["user", "assistant"]
+    content: str
+    intent: str | None = None
+    # Assistant replies: tool_calls, warnings, needs_confirmation, handled_by.
+    meta: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class ConversationCreate(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+
+
+class MessageCreate(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000, examples=["What is my balance?"])
+    confirm: bool = Field(
+        default=False,
+        description="Explicit customer confirmation for a state-changing action (card freeze).",
+    )
+
+
+class MessageExchange(BaseModel):
+    user_message: Message
+    assistant_message: Message
+    response: ChatResponse
