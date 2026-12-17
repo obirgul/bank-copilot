@@ -1,8 +1,8 @@
 import pytest
 
-from bank_copilot.config import DEFAULT_DATA_PATH, Settings
-from bank_copilot.orchestrator import build_assistant
-from bank_copilot.repositories.memory import MemoryBankRepository, MemoryDataAccess
+from multi_agent_bank_assistant.config import DEFAULT_DATA_PATH, Settings
+from multi_agent_bank_assistant.orchestrator import build_assistant
+from multi_agent_bank_assistant.repositories.memory import MemoryBankRepository, MemoryDataAccess
 
 # Explicit offline settings: a local LLM_PROVIDER / DATABASE_URL must never leak into tests.
 OFFLINE = Settings(llm_provider="none", database_url="")

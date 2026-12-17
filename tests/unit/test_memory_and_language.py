@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from bank_copilot.agents.concierge import replies
-from bank_copilot.agents.concierge.prompts import IntentClassification, ReplyDraft
-from bank_copilot.api import create_app
-from bank_copilot.chat_history import REDACTED
-from bank_copilot.config import Settings
-from bank_copilot.llm import FakeLLM
-from bank_copilot.llm.base import build_messages
-from bank_copilot.orchestrator import build_assistant
-from bank_copilot.schemas import ChatRequest, ChatTurn, Intent, ToolCall
+from multi_agent_bank_assistant.agents.concierge import replies
+from multi_agent_bank_assistant.agents.concierge.prompts import IntentClassification, ReplyDraft
+from multi_agent_bank_assistant.api import create_app
+from multi_agent_bank_assistant.chat_history import REDACTED
+from multi_agent_bank_assistant.config import Settings
+from multi_agent_bank_assistant.llm import FakeLLM
+from multi_agent_bank_assistant.llm.base import build_messages
+from multi_agent_bank_assistant.orchestrator import build_assistant
+from multi_agent_bank_assistant.schemas import ChatRequest, ChatTurn, Intent, ToolCall
 from tests.unit.test_llm import echo_draft
 
 

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from bank_copilot.agents.account import AccountAgent
-from bank_copilot.agents.account.agent import MAX_ROUNDS, _transaction_args
-from bank_copilot.agents.account.prompts import AgentStep, ToolRequest
-from bank_copilot.agents.concierge import replies
-from bank_copilot.llm import FakeLLM, LLMError
-from bank_copilot.schemas import AccountTask, Intent
+from multi_agent_bank_assistant.agents.account import AccountAgent
+from multi_agent_bank_assistant.agents.account.agent import MAX_ROUNDS, _transaction_args
+from multi_agent_bank_assistant.agents.account.prompts import AgentStep, ToolRequest
+from multi_agent_bank_assistant.agents.concierge import replies
+from multi_agent_bank_assistant.llm import FakeLLM, LLMError
+from multi_agent_bank_assistant.schemas import AccountTask, Intent
 
 
 class Script:

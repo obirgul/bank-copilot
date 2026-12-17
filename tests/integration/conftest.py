@@ -17,8 +17,8 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
-from bank_copilot.db import make_engine
-from bank_copilot.repositories.sql import SqlDataAccess
+from multi_agent_bank_assistant.db import make_engine
+from multi_agent_bank_assistant.repositories.sql import SqlDataAccess
 
 ROOT = Path(__file__).resolve().parents[2]
 URL = os.getenv("TEST_DATABASE_URL")

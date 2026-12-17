@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from sqlalchemy import text
 
-from bank_copilot.agents.account import AccountAgent
-from bank_copilot.agents.account.prompts import AgentStep
-from bank_copilot.config import Settings
-from bank_copilot.llm import FakeLLM
-from bank_copilot.orchestrator import build_assistant
-from bank_copilot.schemas import AccountTask, ChatRequest, Intent
+from multi_agent_bank_assistant.agents.account import AccountAgent
+from multi_agent_bank_assistant.agents.account.prompts import AgentStep
+from multi_agent_bank_assistant.config import Settings
+from multi_agent_bank_assistant.llm import FakeLLM
+from multi_agent_bank_assistant.orchestrator import build_assistant
+from multi_agent_bank_assistant.schemas import AccountTask, ChatRequest, Intent
 
 
 def _assistant(sql_data):

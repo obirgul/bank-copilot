@@ -1,4 +1,4 @@
-# DESIGN.md — bank-copilot web UI
+# DESIGN.md — multi-agent-bank-assistant web UI
 
 Read this before any change under `frontend/`. The goal: a calm, trustworthy retail-banking
 assistant that does not look like a generic AI chat template. All data is fictional.

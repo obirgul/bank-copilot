@@ -2,7 +2,7 @@ import { useState } from "react";
 import ChatScreen from "./components/ChatScreen";
 import CustomerPicker from "./components/CustomerPicker";
 
-const STORAGE_KEY = "bank-copilot.customerId";
+const STORAGE_KEY = "multi-agent-bank-assistant.customerId";
 
 export default function App() {
   const [customerId, setCustomerId] = useState<string | null>(() =>

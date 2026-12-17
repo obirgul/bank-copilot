@@ -20,4 +20,4 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 USER app
 EXPOSE 8000
-CMD ["uvicorn", "bank_copilot.api:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "multi_agent_bank_assistant.api:app", "--host", "0.0.0.0", "--port", "8000"]

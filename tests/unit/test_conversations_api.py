@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from bank_copilot.api import create_app
-from bank_copilot.chat_history import title_from_message
+from multi_agent_bank_assistant.api import create_app
+from multi_agent_bank_assistant.chat_history import title_from_message
 
 A = {"X-Customer-Id": "cust_001"}
 B = {"X-Customer-Id": "cust_002"}

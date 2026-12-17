@@ -1,11 +1,11 @@
 import pytest
 
-from bank_copilot.agents.concierge import rules
-from bank_copilot.agents.concierge.agent import FAQ_TOPICS_REPLY, OUT_OF_SCOPE_REPLY
-from bank_copilot.config import Settings
-from bank_copilot.llm import FakeLLM
-from bank_copilot.orchestrator import build_assistant
-from bank_copilot.schemas import ChatRequest, Intent
+from multi_agent_bank_assistant.agents.concierge import rules
+from multi_agent_bank_assistant.agents.concierge.agent import FAQ_TOPICS_REPLY, OUT_OF_SCOPE_REPLY
+from multi_agent_bank_assistant.config import Settings
+from multi_agent_bank_assistant.llm import FakeLLM
+from multi_agent_bank_assistant.orchestrator import build_assistant
+from multi_agent_bank_assistant.schemas import ChatRequest, Intent
 
 
 @pytest.mark.parametrize(

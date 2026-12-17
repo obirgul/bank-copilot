@@ -23,7 +23,7 @@ services:
       PYTHONPATH: /app/src
     command:
       - uvicorn
-      - bank_copilot.api:app
+      - multi_agent_bank_assistant.api:app
       - --host=0.0.0.0
       - --port=8000
       - --reload

@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from bank_copilot.api import create_app
+from multi_agent_bank_assistant.api import create_app
 
 
 @pytest.fixture

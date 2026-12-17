@@ -39,7 +39,7 @@ export default function CustomerPicker({ notice, onSelect }: Props) {
   return (
     <main className="picker">
       <div className="picker-card">
-        <h1>bank-copilot</h1>
+        <h1>multi-agent-bank-assistant</h1>
         <p className="muted">
           Choose a demo customer to chat as. All data is fictional; customer names are not
           exposed to the UI.

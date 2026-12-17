@@ -41,7 +41,7 @@ export default function Sidebar(props: Props) {
       {props.open && <div className="backdrop" onClick={props.onClose} aria-hidden="true" />}
       <aside className={`sidebar${props.open ? " open" : ""}`}>
         <div className="sidebar-top">
-          <span className="brand">bank-copilot</span>
+          <span className="brand">multi-agent-bank-assistant</span>
           <button type="button" className="button primary" onClick={props.onNewChat}>
             New chat
           </button>

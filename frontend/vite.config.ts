@@ -8,7 +8,7 @@ export default defineConfig({
   server: {
     port: 5173,
     // Vite only answers known hosts (DNS-rebinding protection). Also allow OrbStack's
-    // container domains, e.g. http://web.bank-copilot.orb.local (dev stack).
+    // container domains, e.g. http://web.multi-agent-bank-assistant.orb.local (dev stack).
     allowedHosts: [".orb.local"],
     proxy: {
       "/api": {

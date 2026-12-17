@@ -1,6 +1,6 @@
 import pytest
 
-from bank_copilot.tools import BankTools, ToolError
+from multi_agent_bank_assistant.tools import BankTools, ToolError
 
 
 def test_unknown_customer_is_rejected(repo):

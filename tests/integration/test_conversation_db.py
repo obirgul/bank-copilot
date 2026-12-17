@@ -7,10 +7,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, ProgrammingError
 
-from bank_copilot.api import create_app
-from bank_copilot.config import Settings
-from bank_copilot.db import AgentRole, AgentSessions
-from bank_copilot.orchestrator import build_assistant
+from multi_agent_bank_assistant.api import create_app
+from multi_agent_bank_assistant.config import Settings
+from multi_agent_bank_assistant.db import AgentRole, AgentSessions
+from multi_agent_bank_assistant.orchestrator import build_assistant
 
 
 def _ids(session, sql: str) -> set[str]:

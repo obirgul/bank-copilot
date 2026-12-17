@@ -4,7 +4,7 @@ Revision ID: 0002
 Revises: 0001
 Create Date: 2026-12-16
 
-Who may touch what (see src/bank_copilot/db/roles.py):
+Who may touch what (see src/multi_agent_bank_assistant/db/roles.py):
 
     role               customer.customers  banking.*            knowledge.*  audit.tool_calls
     bc_concierge       -                   -                    SELECT       INSERT

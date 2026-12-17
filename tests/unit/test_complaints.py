@@ -5,10 +5,10 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from bank_copilot.agents.account.agent import _transaction_args
-from bank_copilot.agents.concierge import replies, rules
-from bank_copilot.api import create_app
-from bank_copilot.schemas import ChatRequest, ChatTurn, Intent
+from multi_agent_bank_assistant.agents.account.agent import _transaction_args
+from multi_agent_bank_assistant.agents.concierge import replies, rules
+from multi_agent_bank_assistant.api import create_app
+from multi_agent_bank_assistant.schemas import ChatRequest, ChatTurn, Intent
 
 A = {"X-Customer-Id": "cust_001"}
 
@@ -131,10 +131,10 @@ def test_thanks_rates_up_and_first_message_rates_nothing(client):
 
 
 def test_model_complaint_about_a_transaction_is_overruled(data):
-    from bank_copilot.agents.concierge.prompts import IntentClassification
-    from bank_copilot.config import Settings
-    from bank_copilot.llm import FakeLLM
-    from bank_copilot.orchestrator import build_assistant
+    from multi_agent_bank_assistant.agents.concierge.prompts import IntentClassification
+    from multi_agent_bank_assistant.config import Settings
+    from multi_agent_bank_assistant.llm import FakeLLM
+    from multi_agent_bank_assistant.orchestrator import build_assistant
 
     llm = FakeLLM(by_schema={IntentClassification: {"intent": "complaint", "language": "tr"}})
     assistant = build_assistant(

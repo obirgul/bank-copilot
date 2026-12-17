@@ -1,4 +1,4 @@
-# bank-copilot
+# multi-agent-bank-assistant
 
 An AI assistant for retail-bank customers, built from **two cooperating agents** over a
 mock core-banking backend. Customers ask in plain language ("What's my balance?",
@@ -122,7 +122,7 @@ still cannot reach data the agent is not allowed to see.
 ## Project layout
 
 ```
-src/bank_copilot/
+src/multi_agent_bank_assistant/
   api/                  FastAPI app factory, dependencies, routes (/health, /chat)
   agents/
     concierge/          Agent 1: agent.py, prompts.py (LLM), rules.py (safety, keyword router)

@@ -12,7 +12,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from bank_copilot.db import (
+from multi_agent_bank_assistant.db import (
     Base,
     Schema,
     models,  # noqa: F401  (registers every table on Base.metadata)

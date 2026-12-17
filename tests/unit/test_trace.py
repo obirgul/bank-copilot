@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from bank_copilot.agents.account.prompts import AgentStep
-from bank_copilot.agents.concierge.prompts import IntentClassification, ReplyDraft
-from bank_copilot.config import Settings
-from bank_copilot.llm import FakeLLM, LLMError
-from bank_copilot.llm.trace import Usage, record_llm_calls, traced
-from bank_copilot.orchestrator import build_assistant
-from bank_copilot.schemas import ChatRequest
+from multi_agent_bank_assistant.agents.account.prompts import AgentStep
+from multi_agent_bank_assistant.agents.concierge.prompts import IntentClassification, ReplyDraft
+from multi_agent_bank_assistant.config import Settings
+from multi_agent_bank_assistant.llm import FakeLLM, LLMError
+from multi_agent_bank_assistant.llm.trace import Usage, record_llm_calls, traced
+from multi_agent_bank_assistant.orchestrator import build_assistant
+from multi_agent_bank_assistant.schemas import ChatRequest
 
 
 def _ask(data, llm, message, **settings):

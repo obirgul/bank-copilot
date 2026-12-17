@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
-from bank_copilot.db import AgentRole, AgentSessions
+from multi_agent_bank_assistant.db import AgentRole, AgentSessions
 
 
 def _ids(session, sql: str) -> set[str]:

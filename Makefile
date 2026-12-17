@@ -1,9 +1,9 @@
 PY ?= python3.13
 
 # Local PostgreSQL from docker compose (owner role: runs migrations and integration tests).
-PG_OWNER_URL ?= postgresql+psycopg://bank_copilot:bank_copilot_dev@localhost:5432
-export MIGRATIONS_DATABASE_URL ?= $(PG_OWNER_URL)/bank_copilot
-export TEST_DATABASE_URL ?= $(PG_OWNER_URL)/bank_copilot_test
+PG_OWNER_URL ?= postgresql+psycopg://multi_agent_bank_assistant:multi_agent_bank_assistant_dev@localhost:5432
+export MIGRATIONS_DATABASE_URL ?= $(PG_OWNER_URL)/multi_agent_bank_assistant
+export TEST_DATABASE_URL ?= $(PG_OWNER_URL)/multi_agent_bank_assistant_test
 
 # Development stack: same services, code bind-mounted, API and UI reload on change.
 DEV_COMPOSE = docker compose -f docker-compose.yml -f docker-compose.dev.yml
@@ -16,7 +16,7 @@ install:            ## create .venv and install the project with dev + llm extra
 	.venv/bin/pip install -q -e ".[dev,llm]"
 
 run:                ## API on http://localhost:8000 (docs at /docs); in-memory data unless DATABASE_URL is set
-	.venv/bin/uvicorn bank_copilot.api:app --reload --app-dir src
+	.venv/bin/uvicorn multi_agent_bank_assistant.api:app --reload --app-dir src
 
 test:               ## unit tests (offline, no database, no API keys)
 	TEST_DATABASE_URL= .venv/bin/pytest -q -m "not integration"
